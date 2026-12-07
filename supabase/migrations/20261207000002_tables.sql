@@ -36,7 +36,7 @@ as $$
 begin
   select received_at + interval '14 days' into new.expires_at
   from health.ingest_batch where id = new.batch_id;
-  if new.expires_at <= now() then
+  if new.expires_at <= clock_timestamp() then
     raise exception 'raw_payload retention window of batch % has closed', new.batch_id
       using errcode = 'check_violation';
   end if;

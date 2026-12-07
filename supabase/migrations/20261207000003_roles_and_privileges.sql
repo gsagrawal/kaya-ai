@@ -19,11 +19,14 @@ end
 $$;
 
 -- The purge cron job runs `set role purge_job`. From Postgres 16 a role created by a non-superuser
--- (as on Supabase) gets no SET option on its own roles, so grant it. Earlier versions grant it implicitly.
+-- (as on Supabase) gets no SET option on its own roles, so grant it. Before 16 there are no per-grant
+-- options, and a non-superuser creator is not a member automatically, so a plain grant does it.
 do $$
 begin
   if current_setting('server_version_num')::int >= 160000 then
     grant purge_job to current_user with set true, inherit false;
+  else
+    grant purge_job to current_user;
   end if;
 end
 $$;
@@ -34,9 +37,17 @@ grant usage on schema api to mcp_reader;
 -- ingest_writer: upsert and soft-delete. SELECT is required by ON CONFLICT DO UPDATE and by
 -- window-replace (UPDATE ... WHERE). No DELETE, no DDL, nothing on api.
 grant select, insert, update on
-  health.ingest_batch, health.metric_hourly, health.quantity_sample,
+  health.metric_hourly, health.quantity_sample,
   health.blood_pressure_reading, health.sleep_segment, health.workout
   to ingest_writer;
+-- ingest_batch is column-level: received_at is the server's receipt time and starts the raw_payload
+-- retention clock, so the writer may neither set nor change it (nor the id).
+grant select on health.ingest_batch to ingest_writer;
+grant insert (client_batch_id, stream, installation_id, app_version, status,
+              n_received, n_upserted, n_deleted, n_rejected, reject_summary, duration_ms)
+  on health.ingest_batch to ingest_writer;
+grant update (status, n_received, n_upserted, n_deleted, n_rejected, reject_summary, duration_ms)
+  on health.ingest_batch to ingest_writer;
 -- Column-level, so the writer cannot choose expires_at: the 14-day default is then an invariant.
 grant insert (batch_id, body) on health.raw_payload to ingest_writer;
 
