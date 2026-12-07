@@ -37,7 +37,8 @@ grant select, insert, update on
   health.ingest_batch, health.metric_hourly, health.quantity_sample,
   health.blood_pressure_reading, health.sleep_segment, health.workout
   to ingest_writer;
-grant insert on health.raw_payload to ingest_writer;
+-- Column-level, so the writer cannot choose expires_at: the 14-day default is then an invariant.
+grant insert (batch_id, body) on health.raw_payload to ingest_writer;
 
 -- purge_job: delete expired rows only. Column-level SELECT is just what the WHERE clause needs.
 grant select (expires_at), delete on health.raw_payload to purge_job;

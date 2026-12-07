@@ -106,6 +106,7 @@ insert into health.workout (uuid, type, start_at, end_at, tz_offset_min, duratio
   on conflict (uuid) do update set duration_s = excluded.duration_s, is_deleted = excluded.is_deleted;
 select tests.eq('re-adding clears the soft delete', (select is_deleted from health.workout where uuid = '00000000-0000-4000-8000-00000000beef'), false);
 insert into health.raw_payload (batch_id, body) values (tests.new_batch('workouts'), '{"k":1}');
+select tests.raises('ingest_writer cannot choose a payload expiry', format($$insert into health.raw_payload (batch_id, body, expires_at) values (%L, '{}', now() + interval '10 years')$$, tests.new_batch('quantity')), '42501');
 select tests.raises('ingest_writer cannot DELETE from health.' || c.relname, 'delete from health.' || c.relname, '42501')
 from pg_class c join pg_namespace n on n.oid = c.relnamespace
 where n.nspname = 'health' and c.relkind = 'r';
