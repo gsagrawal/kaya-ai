@@ -174,6 +174,14 @@ def test_a_removed_hour_comes_back_when_it_is_sent_again(client, db, fixture):
     assert count(db, "metric_hourly", "is_deleted") == 0
 
 
+def test_an_empty_window_removes_nothing(client, db, fixture):
+    """A locked phone reads no hours; that must not erase what the window already holds."""
+    send(client, fixture("hourly"))
+    result = send(client, fixture("hourly") | {"items": []})
+    assert (result["received"], result["deleted"]) == (0, 0)
+    assert count(db, "metric_hourly", "is_deleted") == 0
+
+
 def test_rows_outside_the_window_are_left_alone(client, db, fixture):
     send(client, fixture("hourly"))
     send(client, window_batch(fixture, "08"))  # a window covering only 08:00

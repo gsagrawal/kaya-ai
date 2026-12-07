@@ -29,4 +29,8 @@ def parse_timestamp(value: object) -> Timestamp:
         raise TimestampError("no UTC offset")
     if offset.total_seconds() % 60 or abs(offset) > MAX_OFFSET:
         raise TimestampError("unsupported UTC offset")
-    return Timestamp(local=parsed, utc=parsed.astimezone(UTC), offset_min=int(offset.total_seconds() // 60))
+    try:
+        utc = parsed.astimezone(UTC)
+    except OverflowError:  # a date at the very edge of the calendar has no UTC equivalent
+        raise TimestampError("out of range") from None
+    return Timestamp(local=parsed, utc=utc, offset_min=int(offset.total_seconds() // 60))

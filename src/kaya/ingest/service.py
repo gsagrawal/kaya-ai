@@ -45,11 +45,6 @@ def process_batch(
     started = time.monotonic()
     now = now or datetime.now(UTC)
 
-    if (replay := store.find_batch(conn, envelope.client_batch_id)) is not None:
-        return replay
-    if (wait := store.rate_limit_wait(conn)) is not None:
-        raise RateLimited(wait)
-
     operations, rejects = _classify(envelope, now)
     upserts = [op for op in operations.values() if isinstance(op, Upsert)]
     deletes = [op.uuid for op in operations.values() if isinstance(op, Delete)]
@@ -57,15 +52,21 @@ def process_batch(
 
     try:
         with conn.transaction():
-            store.start_transaction(conn)
+            store.start_transaction(conn)  # first, so the timeout covers every statement below
+            if (replay := store.find_batch(conn, envelope.client_batch_id)) is not None:
+                return replay
+            if (wait := store.rate_limit_wait(conn)) is not None:
+                raise RateLimited(wait)
+
             batch_id = store.insert_batch(conn, envelope)
             store.store_payload(conn, batch_id, document)
             store.upsert_rows(conn, envelope.stream, batch_id, upserts)
             store.mark_deleted(conn, envelope.stream, batch_id, deletes)
             removed = 0
-            # A rejected item may have been an hour that exists, so with any reject the window is
-            # not known to be complete and nothing is removed; the next clean sync repairs it.
-            if envelope.window is not None and not rejected:
+            # Window-replace needs a window known to be complete. A rejected item may have been an hour
+            # that exists, and an empty payload is what a locked phone or a client bug sends, so in
+            # both cases nothing is removed; the next sync with data repairs the window.
+            if envelope.window is not None and not rejected and upserts:
                 removed = store.replace_window(conn, batch_id, envelope.window)
             result = BatchResult(
                 client_batch_id=envelope.client_batch_id,

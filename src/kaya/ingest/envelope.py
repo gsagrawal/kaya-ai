@@ -1,6 +1,7 @@
 """Parsing and checking of the kaya.v1 request envelope (docs/05-ingestion-design.md section 2)."""
 
 import json
+import math
 import uuid
 from datetime import datetime, timedelta
 
@@ -27,11 +28,25 @@ def _no_constants(name: str):
     raise ValueError(f"{name} is not valid JSON")
 
 
+def _finite_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):  # 1e999 parses to infinity
+        raise ValueError("number out of range")
+    return value
+
+
 def load_json(body: bytes) -> object:
-    """Parse the body, refusing NaN and Infinity, which Python accepts but JSON and Postgres do not."""
+    """Parse the body into something Postgres jsonb can store.
+
+    The whole request is kept as jsonb in raw_payload, so values jsonb refuses must be turned away up
+    front: NaN and Infinity (including 1e999) and the NUL character. Otherwise one bad item would fail
+    the insert and the app would retry a batch that can never succeed.
+    """
+    if b"\\u0000" in body:
+        raise BadRequest("NUL character")
     try:
-        return json.loads(body, parse_constant=_no_constants)
-    except ValueError as exc:  # includes UnicodeDecodeError and JSONDecodeError
+        return json.loads(body, parse_constant=_no_constants, parse_float=_finite_float)
+    except (ValueError, RecursionError) as exc:  # includes UnicodeDecodeError and JSONDecodeError
         raise BadRequest("not JSON") from exc
 
 

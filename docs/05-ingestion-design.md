@@ -93,7 +93,7 @@ Plausibility bounds, deliberately wide so real data is never rejected:
 | waist | 30 – 250 cm |
 | blood pressure | systolic 50 – 260, diastolic 30 – 160, diastolic < systolic mmHg |
 | sleep segment | 1 s – 16 h |
-| workout | duration 1 s – 24 h; distance 0 – 500 km; energy 0 – 10,000 kcal; HR 20 – 260 bpm |
+| workout | duration 1 s – 24 h; distance 0 – 500 km; energy 0 – 10,000 kcal; HR 20 – 260 bpm; MET 0 – 100 |
 
 ## 5. Idempotency
 
@@ -122,7 +122,7 @@ Test plan (automated, synthetic fixtures): send the same fixture 3 times; send o
 
 | Control | Value |
 |---|---|
-| Rate limit | 120 requests per hour per token; 429 above that (a 90-day backfill is about 13 windows × 4 metrics plus other streams) |
+| Rate limit | 120 requests per hour per token; 429 above that (a 90-day backfill is about 13 windows, each carrying all four metrics, plus other streams) |
 | Max items per request | 2,000 (reject larger with 413) |
 | Token strength | 256-bit random, rejected if shorter at startup |
 | Logging | Counts and reason codes only; payload bodies are not logged except in the 14-day `raw_payload` |
@@ -137,7 +137,7 @@ The app performs it; there is no export file and no separate tool.
 **Procedure:**
 
 1. Settings → "Backfill 90 days".
-2. For `hourly`, the app reads 90 days in 7-day windows, oldest first, one request per window per stream group.
+2. For `hourly`, the app reads 90 days in 7-day windows, oldest first, one request per window carrying all four hourly metrics.
 3. For anchored streams (workouts, sleep, quantity, blood pressure), the first run uses a predicate limited to the last 90 days (no anchor yet), reads in chunks of 2,000 items, and stores the resulting anchor; later runs continue from that anchor.
 4. Each request is independent and idempotent; a failed one is retried alone.
 5. **Verification:** compare totals (steps, active energy) for 5 random days with the Health app, compare workout counts, and confirm `v_sync_status` shows `first_sample_at` about 90 days back.
