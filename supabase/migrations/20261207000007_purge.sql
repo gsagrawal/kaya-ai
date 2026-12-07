@@ -5,6 +5,7 @@
 -- pg_cron is enabled on the project, schedule it once (see supabase/README.md):
 --   select cron.schedule('kaya-purge', '17 3 * * *', 'set role purge_job; select health.purge_expired()');
 
+-- Keep the 90 days below in step with the purge_job policies on mcp_audit (row level security migration).
 create function health.purge_expired()
 returns table (raw_payload_deleted bigint, mcp_audit_deleted bigint)
 language plpgsql

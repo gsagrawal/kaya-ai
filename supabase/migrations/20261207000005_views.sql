@@ -13,7 +13,9 @@ where not is_deleted;
 -- A session breaks where the gap since the latest end of all earlier segments is at least 3 hours
 -- (the running maximum copes with overlapping segments such as in_bed). A session belongs to the
 -- local date of its last end_at, using the offset recorded on that segment.
--- Stage hours are plain sums per stage; total_h excludes awake and in_bed.
+-- Stage hours are plain sums per stage; total_h excludes awake and in_bed. Overlapping segments of the
+-- same stage (for example two sources recording one night) are NOT de-duplicated, so the app must send
+-- one source's sleep.
 create view api.v_sleep with (security_invoker = true) as
 with ordered as (
   select *,
@@ -204,3 +206,5 @@ from samples s
 left join ingested i using (stream);
 
 grant select on all tables in schema api to mcp_reader;
+-- Views added by later migrations are readable too, without a per-view grant.
+alter default privileges in schema api grant select on tables to mcp_reader;

@@ -140,7 +140,8 @@ create table health.mcp_audit (
   id             bigint generated always as identity primary key,
   called_at      timestamptz not null default now(),
   tool           text not null check (char_length(tool) <= 64),
-  arguments      jsonb not null default '{}',   -- validated arguments only
+  arguments      jsonb not null default '{}'    -- validated arguments only, small
+                 check (pg_column_size(arguments) <= 4096),
   rows_returned  int check (rows_returned >= 0),
   duration_ms    int check (duration_ms >= 0),
   status         health.audit_status not null

@@ -50,7 +50,7 @@ end
 $$;
 create policy mcp_select on health.ingest_batch for select to mcp_reader using (true);
 
--- Audit log: written by api.log_call (runs as the owner), read by the owner, trimmed by purge_job.
+-- Audit log (90-day retention, mirrored in health.purge_expired()): written by api.log_call (runs as the owner), read by the owner, trimmed by purge_job.
 create policy owner_insert on health.mcp_audit for insert to current_user with check (true);
 create policy owner_select on health.mcp_audit for select to current_user using (true);
 create policy purge_select on health.mcp_audit for select to purge_job using (called_at < now() - interval '90 days');
