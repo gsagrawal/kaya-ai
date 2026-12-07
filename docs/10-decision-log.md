@@ -135,3 +135,24 @@ Format: context, decision, alternatives, consequences. Status is one of **Accept
 **Alternatives.** Hard deletes (needs a `DELETE` privilege, loses audit trail); ignore deletions (silent drift).
 
 **Consequences.** Corrections propagate within the trailing 3-day re-read and any backfill window. Older hourly deletions appear only after a backfill ([05 §5](05-ingestion-design.md#5-idempotency)).
+
+## ADR-013 — Database implementation choices that refine doc 04
+
+**Status:** Accepted (implemented in `supabase/`).
+
+**Context.** Turning [04](04-data-model.md) into migrations exposed one contradiction and several gaps. With `security_invoker` views, `mcp_reader` must hold `SELECT` on the base tables, yet 04 §5 says it has no `SELECT` on `health.*`. Likewise `ON CONFLICT DO UPDATE` and window-replace need `ingest_writer` to read rows, yet 04 §6 grants it only INSERT and UPDATE policies.
+
+**Decision.**
+
+1. **`mcp_reader` reaches `health` only through the views.** It holds table `SELECT` but no `USAGE` on schema `health`, so it cannot name a table in its own queries; the invoker views still work. Because it cannot name `health.mcp_audit` either, it records calls through `api.log_call(...)`, a narrow `SECURITY DEFINER` function that can only append one audit row. Table-level `INSERT` on `mcp_audit` is not granted. RLS on the base tables still hides soft-deleted rows from `mcp_reader`.
+2. **`ingest_writer` gets SELECT, INSERT and UPDATE** (privileges and policies) on the ingest tables, and INSERT only on `raw_payload`. Still no DELETE, DDL or `api` access.
+3. **`local_date` is a generated column** (timestamp plus offset), so it cannot disagree with them; writers never send it. This replaces "derived at ingest".
+4. **`ingest_batch_id` is `NOT NULL` with a foreign key**, so every row traces to a batch. Rows of a request are written after its `ingest_batch` row, inside the same transaction.
+5. **`api.v_sleep` has one row per session** (a night or a nap), not per night, because 04 §2.6 makes a nap its own session. The date is `night_date`. `api.v_daily_summary` adds the nap to the day it ends.
+6. **Additions to the views:** `coverage_hours` (smaller of the active and basal hour counts, the reason `total_kcal` is null), `bp_systolic` and `bp_diastolic` daily means, `is_partial` (today in the offset of the newest hourly bucket), and `unit` on `v_metric_series` and `v_body`. `v_blood_pressure` classes use the AHA bands, labelled descriptive only.
+7. **Purge scheduling is manual.** `health.purge_expired()` is in a migration; the `pg_cron` schedule is a one-off command in `supabase/README.md`, because the extension is not available on every local stack and cannot be tested here.
+8. **Workout enum** is the 04 list plus `rowing`, `elliptical`, `stairs`, `pilates`, `dance`; extending it needs `ALTER TYPE ... ADD VALUE` in a new migration.
+
+**Alternatives.** Granting `mcp_reader` schema `USAGE` and relying on views by convention (rejected: the "only through views" guarantee would be gone); non-invoker views (rejected: 04 requires `security_invoker`); a hard-coded audit grant (impossible without `USAGE`).
+
+**Consequences.** The ingest and MCP agents call `api.log_call` rather than inserting into `mcp_audit`, and omit `local_date` on insert. Tests in `supabase/tests/` pin every point above.

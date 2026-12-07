@@ -1,0 +1,16 @@
+# Minimal Supabase CLI config for the local stack (`supabase start`, `supabase db reset`).
+# Nothing here is a secret or identifies a hosted project.
+project_id = "kaya-ai"
+
+[api]
+# health and api are deliberately NOT exposed through the Data API (docs/07, threat T7).
+schemas = ["public"]
+extra_search_path = ["public"]
+
+[db]
+port = 54322
+major_version = 17
+
+[db.seed]
+enabled = true
+sql_paths = ["./seed/seed.sql"]
