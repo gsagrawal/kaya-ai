@@ -24,7 +24,8 @@ $$;
 do $$
 begin
   if current_setting('server_version_num')::int >= 160000 then
-    grant purge_job to current_user with set true, inherit false;
+    -- dynamic SQL: the WITH SET/INHERIT options do not parse before Postgres 16
+    execute 'grant purge_job to current_user with set true, inherit false';
   else
     grant purge_job to current_user;
   end if;
