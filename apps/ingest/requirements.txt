@@ -1,0 +1,3 @@
+# Runtime dependencies for the Vercel build; keep in step with pyproject.toml.
+fastapi>=0.115
+psycopg[binary]>=3.2

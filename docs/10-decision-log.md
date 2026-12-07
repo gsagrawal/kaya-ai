@@ -156,3 +156,23 @@ Format: context, decision, alternatives, consequences. Status is one of **Accept
 **Alternatives.** Granting `mcp_reader` schema `USAGE` and relying on views by convention (rejected: the "only through views" guarantee would be gone); non-invoker views (rejected: 04 requires `security_invoker`); a hard-coded audit grant (impossible without `USAGE`).
 
 **Consequences.** The MCP agent calls `api.log_call` rather than inserting into `mcp_audit` (the ingest role has no access to `api`), and the ingest agent omits `local_date` on insert. Tests in `supabase/tests/` pin every point above.
+
+## ADR-014 — Ingest implementation choices that refine doc 05
+
+**Status:** Accepted (implemented in `src/kaya/ingest/`).
+
+**Context.** Building the service from [05](05-ingestion-design.md) exposed a few gaps and one hazard in window-replace.
+
+**Decision.**
+
+1. **Reject code `bad_enum`** for a value outside a fixed set (metric, stage), which the section 4 table had no code for. Hourly items that are off the hour boundary are `bad_date`; outside their window, `date_out_of_range`.
+2. **Window-replace is skipped when any item of the batch is rejected.** A rejected item may be an hour that exists, so the window is not known to be complete and nothing is soft-deleted. The next clean sync (the app re-sends the trailing window every time) repairs it.
+3. **A window is at most 31 days** and must have `from < to`, otherwise 400. A buggy client that sends a huge window with few items would otherwise soft-delete most of the history. Window-replace covers all four hourly metrics, so the app sends the whole window for all of them in one request.
+4. **Rate limit is stateless:** the 120 per hour is counted from committed `ingest_batch` rows, because serverless instances share nothing but the database. Replays and rejected requests are not counted. The limit is global, which is per token for a single-user system.
+5. **Envelope is parsed before the rate limit and replay check**, not after, so a malformed request costs no database round trip. It still gets 429 or 400 by the same rules otherwise.
+6. **Counts in the response**: `deleted` includes hours removed by window-replace. `app_version` must be a short token (`[0-9A-Za-z.+-]`, up to 32 characters), because it is the one stored string that is not an enum.
+7. **Tests** run against a disposable Postgres only: `supabase/tests/standalone.sh uv run pytest` (the script now accepts a command), or `KAYA_DB_IS_DISPOSABLE=1` against a local stack.
+
+**Alternatives.** An in-memory rate limiter (useless across serverless instances); window-replace limited to the metrics present in the payload (cannot propagate the deletion of every hour of a metric).
+
+**Consequences.** The iOS app (P3) must send complete windows and treat 429 as retryable. The HealthKit activity-type numbers in `validate.WORKOUT_TYPES` are confirmed in P3.

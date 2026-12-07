@@ -1,0 +1,80 @@
+{
+  "schema": "kaya.v1",
+  "installation_id": "00000000-0000-4000-8000-0000000000aa",
+  "app_version": "0.1.0",
+  "sent_at": "2025-03-01T12:00:00+05:30",
+  "client_batch_id": "00000000-0000-4000-8000-000000000101",
+  "stream": "hourly",
+  "window": {
+    "from": "2025-03-01T08:00:00+05:30",
+    "to": "2025-03-01T11:00:00+05:30"
+  },
+  "items": [
+    {
+      "metric": "steps",
+      "start": "2025-03-01T08:00:00+05:30",
+      "qty": 420
+    },
+    {
+      "metric": "active_energy",
+      "start": "2025-03-01T08:00:00+05:30",
+      "qty": 22.5
+    },
+    {
+      "metric": "basal_energy",
+      "start": "2025-03-01T08:00:00+05:30",
+      "qty": 70.1
+    },
+    {
+      "metric": "heart_rate",
+      "start": "2025-03-01T08:00:00+05:30",
+      "min": 58,
+      "avg": 66,
+      "max": 92
+    },
+    {
+      "metric": "steps",
+      "start": "2025-03-01T09:00:00+05:30",
+      "qty": 1310
+    },
+    {
+      "metric": "active_energy",
+      "start": "2025-03-01T09:00:00+05:30",
+      "qty": 61.0
+    },
+    {
+      "metric": "basal_energy",
+      "start": "2025-03-01T09:00:00+05:30",
+      "qty": 70.3
+    },
+    {
+      "metric": "heart_rate",
+      "start": "2025-03-01T09:00:00+05:30",
+      "min": 62,
+      "avg": 78,
+      "max": 121
+    },
+    {
+      "metric": "steps",
+      "start": "2025-03-01T10:00:00+05:30",
+      "qty": 880
+    },
+    {
+      "metric": "active_energy",
+      "start": "2025-03-01T10:00:00+05:30",
+      "qty": 40.2
+    },
+    {
+      "metric": "basal_energy",
+      "start": "2025-03-01T10:00:00+05:30",
+      "qty": 70.2
+    },
+    {
+      "metric": "heart_rate",
+      "start": "2025-03-01T10:00:00+05:30",
+      "min": 60,
+      "avg": 72,
+      "max": 104
+    }
+  ]
+}

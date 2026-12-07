@@ -77,6 +77,7 @@ Nothing in the payload is free text. Names, source or device labels, and metadat
 | Unexpected fields | any field not in the contract | `unexpected_field` |
 | UUID | well-formed | `bad_uuid` |
 | Row shape | required fields present, `start` ≤ `end` | `missing_field` |
+| Enum | value outside the fixed set (metric, stage) | `bad_enum` |
 
 Plausibility bounds, deliberately wide so real data is never rejected:
 
@@ -115,7 +116,7 @@ Test plan (automated, synthetic fixtures): send the same fixture 3 times; send o
 
 1. **Hourly deletions outside the re-read window** are not noticed until a window covering them is re-sent (the 90-day backfill button does that).
 2. **Averages of averages**: daily heart-rate average is the mean of hourly averages and is labelled approximate.
-3. **Window-replace needs complete windows.** The app must send the whole window in one request for `hourly`. A trailing 3-day window is about 72 buckets per metric, far below the 2,000-item cap; a 90-day backfill is sent as 7-day windows.
+3. **Window-replace needs complete windows.** The app must send the whole window in one request for `hourly`. A trailing 3-day window is about 72 buckets per metric, far below the 2,000-item cap; a 90-day backfill is sent as 7-day windows. The server refuses windows over 31 days and skips window-replace for a batch that has rejected items ([ADR-014](10-decision-log.md#adr-014--ingest-implementation-choices-that-refine-doc-05)).
 
 ## 6. Abuse and failure controls
 
