@@ -41,7 +41,7 @@ Eight tools is deliberate: few enough that the model chooses correctly, each ans
 3. **Row and size caps:** at most 92 daily rows, 50 workouts, 200 body or BP rows; responses stay under about 8 KB by default. If a cap is hit, `truncated: true` and a fixed message tells the model how to narrow the query.
 4. **Nulls, not zeros,** for missing data; `coverage_hours` tells the model how complete a day is.
 5. **Empty results** return `rows: 0` and the data window (`data_through`), so Claude can say "nothing recorded" versus "not synced yet".
-6. **Errors** are typed and short (`invalid_argument`, `range_too_large`, `not_found`, `internal`), never include SQL or stack traces.
+6. **Errors** are typed and short (`invalid_argument`, `range_too_large`, `not_found`, `rate_limited`, `internal`), never include SQL or stack traces.
 7. **Descriptions** in tool schemas explain the date semantics and units in plain language, so the model does not have to guess.
 
 Illustrative response shape (synthetic values, not real data):

@@ -1,0 +1,114 @@
+"""Caps, bad arguments, and the execution limits."""
+
+import pytest
+
+from kaya.mcp import server
+from kaya.mcp.response import MAX_RESPONSE_BYTES
+from tests.mcp.conftest import SEED_RANGE
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("get_daily_summary", {"start_date": "2025-02-30"}),  # not a calendar date
+        ("get_daily_summary", {"start_date": "yesterday"}),
+        ("get_daily_summary", {"start_date": "2025-03-07", "end_date": "2025-03-01"}),
+        ("get_daily_summary", {"start_date": 20250301}),
+        ("get_workouts", {"limit": 0}),
+        ("get_workouts", {"limit": 51}),
+        ("get_workouts", {"limit": "many"}),
+        ("get_workouts", {"workout_type": "swimming; drop table health.workout"}),
+        ("get_workouts", {"order": "sideways"}),
+        ("get_workout", {"workout_id": "1' or '1'='1"}),
+        ("get_workout", {}),
+        ("get_body_measurements", {"kinds": ["height"]}),
+        ("get_metric_trend", {"metric": "mood"}),
+        ("get_metric_trend", {}),
+        ("get_metric_trend", {"metric": "steps", "granularity": "year"}),
+    ],
+)
+def test_bad_arguments_are_invalid_argument_and_never_echoed(rpc, tool, arguments):
+    body, is_error = rpc.call(tool, **arguments)
+    assert is_error and body["error"] == "invalid_argument"
+    assert not any(str(v) in str(body) for v in arguments.values() if len(str(v)) > 4)
+
+
+def test_unknown_tool_is_invalid_argument_and_not_logged(rpc, db):
+    body, is_error = rpc.call("drop_everything")
+    assert is_error and body["error"] == "invalid_argument"
+    assert db.execute("select count(*) from health.mcp_audit").fetchone()[0] == 0
+
+
+def test_range_over_92_days_is_rejected_but_92_is_fine(rpc):
+    assert rpc.ok("get_daily_summary", start_date="2025-01-01", end_date="2025-04-02")  # 92 days
+    body, is_error = rpc.call("get_daily_summary", start_date="2025-01-01", end_date="2025-04-03")  # 93
+    assert is_error and body["error"] == "range_too_large"
+
+
+def test_unknown_workout_is_not_found(rpc):
+    body, is_error = rpc.call("get_workout", workout_id="00000000-0000-4000-8000-000000000000")
+    assert is_error and body["error"] == "not_found"
+
+
+def add_weights(db, n):
+    db.execute(
+        "insert into health.quantity_sample "
+        "(uuid, metric, measured_at, tz_offset_min, value, ingest_batch_id) "
+        "select gen_random_uuid(), 'weight', "
+        "'2025-03-01 00:00+05:30'::timestamptz + make_interval(mins => i), 330, 70 + (i %% 5) / 10.0, "
+        "(select id from health.ingest_batch limit 1) from generate_series(1, %s) i",
+        (n,),
+    )
+
+
+def test_many_rows_are_cut_to_the_response_size_and_flagged(rpc, db):
+    add_weights(db, 250)
+    response = rpc.post("tools/call", {"name": "get_body_measurements", "arguments": SEED_RANGE})
+    text = response.json()["result"]["content"][0]["text"]
+    body = rpc.ok("get_body_measurements", **SEED_RANGE)
+
+    assert len(text) <= MAX_RESPONSE_BYTES
+    assert body["_meta"]["truncated"] is True
+    assert "truncated_narrow_the_range" in body["_meta"]["notes"]
+    assert body["_meta"]["rows"] == len(body["measurements"]) < 200
+
+
+def test_row_caps_flag_truncation_even_when_the_rows_fit(rpc, db):
+    db.execute(
+        "insert into health.blood_pressure_reading "
+        "(uuid, measured_at, tz_offset_min, systolic, diastolic, ingest_batch_id) "
+        "select gen_random_uuid(), '2025-03-01 00:00+05:30'::timestamptz + make_interval(mins => i), "
+        "330, 120, 80, "
+        "(select id from health.ingest_batch limit 1) from generate_series(1, 230) i"
+    )
+    body = rpc.ok("get_blood_pressure", **SEED_RANGE)
+    assert body["_meta"]["truncated"] is True
+    assert body["count"] == 233  # the average and count cover everything, not just what was returned
+
+
+def test_the_61st_call_in_a_minute_is_rate_limited_and_not_logged(rpc, db):
+    db.execute(
+        "insert into health.mcp_audit (tool, status) select 'get_sleep', 'ok' from generate_series(1, 60)"
+    )
+    body, is_error = rpc.call("get_sleep", **SEED_RANGE)
+    assert is_error and body["error"] == "rate_limited"
+    assert db.execute("select count(*) from health.mcp_audit").fetchone()[0] == 60
+
+
+def test_the_60th_call_is_still_served(rpc, db):
+    db.execute(
+        "insert into health.mcp_audit (tool, status) select 'get_sleep', 'ok' from generate_series(1, 59)"
+    )
+    assert rpc.ok("get_sleep", **SEED_RANGE)
+
+
+def test_a_slow_query_hits_the_statement_timeout(rpc, db, monkeypatch):
+    async def slow(reader, fmt, rng):
+        await reader.rows("select pg_sleep(5)")
+
+    monkeypatch.setattr(server.queries, "daily_summary", slow)
+    monkeypatch.setattr(server, "STATEMENT_TIMEOUT_MS", 200)
+    body, is_error = rpc.call("get_daily_summary", **SEED_RANGE)
+    assert is_error and body["error"] == "internal"
+    assert "sleep" not in str(body)  # no SQL or database text leaks
+    assert db.execute("select status::text from health.mcp_audit").fetchone() == ("error",)
