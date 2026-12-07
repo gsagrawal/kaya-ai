@@ -1,14 +1,14 @@
 # 06 · MCP server design
 
-Status: proposed · Language and host per [ADR-005](10-decision-log.md#adr-005--mcp-server-hosting-proposed) (default: TypeScript Edge Function). The tool contract is independent of that choice.
+Status: proposed · Python (FastMCP) on Vercel Hobby per [ADR-005](10-decision-log.md#adr-005--mcp-and-ingest-hosting). The tool contract is independent of the host.
 
 ## 1. Transport and auth
 
 | Item | Specification |
 |---|---|
-| Transport | MCP over Streamable HTTP, **stateless** (no session affinity, so it runs on serverless hosts), single endpoint `POST /mcp` |
+| Transport | MCP over Streamable HTTP, **stateless** (FastMCP `stateless_http` with JSON responses, so no session affinity is needed on a serverless host), single endpoint `POST /mcp` |
 | Protocol capabilities | tools only. No resources, prompts, sampling or elicitation in v1, to keep the client surface small and mobile-friendly |
-| Auth | `Authorization: Bearer <MCP_TOKEN>` supplied through the connector's request-header setting. Different secret from the ingest token. Constant-time comparison; two accepted slots (`MCP_TOKEN`, `MCP_TOKEN_NEXT`) for rotation |
+| Auth | `Authorization: Bearer <MCP_TOKEN>` supplied through the connector's API-key sign-in. Different secret from the ingest token. Constant-time comparison; two accepted slots (`MCP_TOKEN`, `MCP_TOKEN_NEXT`) for rotation |
 | OAuth | Not in v1. If spike S3 shows static headers are unavailable on your plan, add OAuth 2.1 per [ADR-006](10-decision-log.md#adr-006--mcp-authentication) |
 | Unauthenticated behaviour | 401 for every request, including `tools/list`; no tool names are revealed |
 | Database access | role `mcp_reader`, `SELECT` on `api` views only |
@@ -75,12 +75,12 @@ Health data is mostly numbers, but a connector is still a channel into the model
 
 ## 5. Connector setup (once the server exists)
 
-1. Deploy the MCP function and note its HTTPS URL (`https://<project>.supabase.co/functions/v1/mcp`).
-2. In Claude (web), open Settings → Connectors → Add custom connector. Choose the web type, paste the URL, and under **Request headers** add `Authorization` with the value `Bearer <MCP_TOKEN>` (the word *Bearer*, a space, then the token).
+1. Deploy the `kaya-mcp` Vercel project and note its HTTPS URL (`https://<mcp-host>/mcp`).
+2. In Claude (web, Pro plan), open Customize → Connectors → Add custom connector, paste the URL, and choose **API key** sign-in sent as `Authorization: Bearer`; enter `<MCP_TOKEN>` as the key. (Anthropic's page does not state which plans get API-key sign-in, so spike S3 confirms it on your account.)
 3. Open a new chat, enable the connector, and run the acceptance questions in [01 §8](01-requirements.md#8-acceptance-criteria-system-level).
 4. Confirm the connector also shows and works in the Claude mobile app (spike S3).
 
-If the request-header option is not present on your plan, see the OAuth fallback in ADR-006.
+If the API-key option is not available, see the OAuth fallback in ADR-006.
 
 ## 6. Out of scope for the server
 

@@ -48,25 +48,35 @@ Format: context, decision, alternatives, consequences. Status is one of **Accept
 
 **Consequences.** More code than zero, but a minimal blast radius and cheaper, more reliable answers (pre-aggregated, unit-labelled).
 
-## ADR-005 — MCP server hosting (proposed)
+## ADR-005 — MCP and ingest hosting
 
-**Status:** **Proposed.** Needs your answer to Q9.
+**Status:** Accepted (Python chosen by the owner). Subject to spike S7; fallback is Google Cloud Run.
 
-**Context.** The server must be remote HTTPS and stateless. Options: a TypeScript Edge Function on the same Supabase project (H1), or a Python FastMCP service on a separate free host (H2).
+**Context.** Both services must be remote HTTPS, small, and stateless. You want Python. Free Python hosts differ sharply: Render and similar free container tiers sleep for about a minute, Fly and Koyeb no longer offer free tiers to new users, and Cloud Run needs a billing account.
 
-**Decision (proposed).** H1. One vendor, no instance spin-down, co-located with the database, simplest operations.
+**Decision.** Vercel Hobby, using its Python (ASGI) runtime: FastAPI for ingest and FastMCP in stateless mode for reading. It is free for personal use, scales to zero without a minute-long wake, and an overrun pauses the feature instead of billing.
 
-**Alternatives.** H2 if you prefer Python and accept a second platform and possible cold starts (spike S7).
+**Alternatives.** Cloud Run (fallback, needs a card and a budget cap), Render free (rejected: cold starts), Supabase Edge Functions in TypeScript (rejected by language choice).
 
-**Consequences.** If H2 is chosen, the tool contract in [06](06-mcp-design.md) is unchanged; only deployment and secrets differ.
+**Consequences.** Hobby is for non-commercial use only; function region and cold starts must be measured (S7); FastMCP on Vercel is community-documented. The tool and ingest contracts do not depend on the host, so moving to Cloud Run changes only deployment.
+
+## ADR-010 — Two Python services, one repository
+
+**Status:** Accepted.
+
+**Context.** A single service holding both the writer and the reader database credentials, and both tokens, would weaken the separation designed in [04](04-data-model.md#5-roles-and-privileges) and [07](07-security-and-privacy.md).
+
+**Decision.** One repository and one Python package, deployed as two Vercel projects: `kaya-ingest` (holds `INGEST_TOKEN` and the `ingest_writer` credential) and `kaya-mcp` (holds `MCP_TOKEN` and the `mcp_reader` credential). Shared code (time, units, validation) lives in the package.
+
+**Consequences.** A compromise or bug in the MCP service cannot write, and one in the ingest service cannot read. Two deployments to maintain, but both are small and use the same tooling.
 
 ## ADR-006 — MCP authentication
 
 **Status:** Accepted for the primary path; the fallback is a contingency.
 
-**Context.** Claude's connector supports OAuth and, in beta, static bearer tokens or API keys via request headers. Several public reports show OAuth flows to self-hosted servers failing on claude.ai.
+**Context.** Claude's connector supports OAuth and API-key sign-in (documented, with the key sent as `Authorization: Bearer`). On Pro you add the connector yourself under Customize → Connectors. Several public reports show OAuth flows to self-hosted servers failing on claude.ai.
 
-**Decision.** Primary: static bearer token entered once in the connector's request headers, with two rotation slots, distinct from the ingest token. Fallback if S3 fails: OAuth 2.1 using Supabase Auth or a minimal authorisation shim.
+**Decision.** Primary: static bearer token entered once in the connector's API-key field, with two rotation slots, distinct from the ingest token. Fallback if S3 fails: OAuth 2.1 using Supabase Auth or a minimal authorisation shim.
 
 **Consequences.** Simple and robust, but a bearer token is a long-lived secret: rotate it, never paste it into chats, and treat the connector settings as sensitive. Reliance on a beta feature is recorded as R14.
 

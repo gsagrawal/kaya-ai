@@ -12,20 +12,23 @@ flowchart LR
     HK --> HAE
   end
 
+  subgraph Vercel["Vercel Hobby (free): two projects, one repo"]
+    ING["kaya-ingest<br/>FastAPI: POST /v1/hae"]
+    MCP["kaya-mcp<br/>FastMCP: POST /mcp"]
+  end
+
   subgraph Supabase["Supabase project (free tier)"]
-    ING["Edge Function: ingest<br/>POST /ingest/v1/hae"]
-    MCP["Edge Function: mcp<br/>POST /mcp"]
     subgraph PG["Postgres"]
       RAW["health schema<br/>(private tables, RLS on)"]
       API["api schema<br/>(read-only views)"]
       RAW --> API
     end
-    ING -- "role: ingest_writer" --> RAW
-    MCP -- "role: mcp_reader<br/>SELECT on api views only" --> API
   end
 
   HAE -- "HTTPS, Bearer INGEST_TOKEN" --> ING
-  CL["Claude (web and mobile)<br/>custom connector"] -- "HTTPS, Bearer MCP_TOKEN" --> MCP
+  ING -- "pooler, role: ingest_writer" --> RAW
+  CL["Claude web and mobile<br/>custom connector"] -- "HTTPS, Bearer MCP_TOKEN" --> MCP
+  MCP -- "pooler, role: mcp_reader<br/>SELECT on api views only" --> API
   BF["One-shot backfill tool<br/>(your laptop)"] -. "same endpoint, same token" .-> ING
 ```
 
@@ -34,10 +37,10 @@ flowchart LR
 | Component | Responsibility | Runs on | Talks to |
 |---|---|---|---|
 | Health Auto Export | Reads HealthKit on a schedule; POSTs JSON | iPhone | Ingest endpoint |
-| Ingest function | Authenticate, size-check, validate, normalise units and time, upsert, log | Supabase Edge Function | Postgres as `ingest_writer` |
+| Ingest service (`kaya-ingest`) | Authenticate, size-check, validate, normalise units and time, upsert, log | Vercel Hobby, Python (FastAPI) | Postgres as `ingest_writer` through the Supabase pooler |
 | Postgres `health` schema | System of record for samples; RLS on all tables; not exposed through the Data API | Supabase | – |
 | Postgres `api` schema | Views that implement rollups and expose only numbers, dates and enums | Supabase | – |
-| MCP function | Stateless Streamable HTTP MCP server; 8 read-only tools | Supabase Edge Function (H1), or FastMCP elsewhere (H2) | Postgres as `mcp_reader` |
+| MCP service (`kaya-mcp`) | Stateless Streamable HTTP MCP server; 8 read-only tools | Vercel Hobby, Python (FastMCP with `stateless_http`) | Postgres as `mcp_reader` through the pooler |
 | Backfill tool | Reads HAE JSON exports from disk and replays them through the ingest endpoint in 7-day chunks | Your laptop | Ingest endpoint |
 | Scheduled jobs | Purge raw payloads after 14 days; keep-alive; optional staleness alert | `pg_cron` (if available on Free) or GitHub Actions | Postgres |
 
@@ -45,7 +48,7 @@ flowchart LR
 
 1. **Phone → ingest:** public internet, authenticated by a static secret in a header; TLS only.
 2. **Claude → MCP:** Anthropic's cloud calls your URL; authenticated by a different static secret. Tool results flow into the conversation, so they are treated as data that the model will read, and are constrained to numbers, dates and enums.
-3. **Functions → Postgres:** two distinct database roles with disjoint privileges. The all-powerful `service_role` key is not used by either function.
+3. **Services → Postgres:** two distinct database roles with disjoint privileges, held by two separate Vercel projects so that the ingest service never has the reader credential and the MCP service never has the writer credential. The all-powerful `service_role` key is not used by either service.
 4. **Public repo:** contains design, code and synthetic fixtures only.
 
 ## 4. Data flows
@@ -102,12 +105,12 @@ Each automation sets `Authorization: Bearer <INGEST_TOKEN>` and posts to the sam
 
 | Item | Value | Where it lives |
 |---|---|---|
-| `INGEST_TOKEN`, `INGEST_TOKEN_NEXT` | 256-bit random secrets (two slots for rotation) | Supabase function secrets; HAE header |
-| `MCP_TOKEN`, `MCP_TOKEN_NEXT` | different 256-bit secrets | Supabase function secrets; Claude connector request headers |
-| `INGEST_DB_URL` | connection string for `ingest_writer` through the pooler | function secret |
-| `MCP_DB_URL` | connection string for `mcp_reader` | function secret |
-| `USER_TZ` | default `Asia/Kolkata`, used only for the "local day" of samples without an offset | function secret or config table |
-| Environments | `local` (Supabase CLI + synthetic fixtures), `prod` (single project). No staging, to stay within the free tier | – |
+| `INGEST_TOKEN`, `INGEST_TOKEN_NEXT` | 256-bit random secrets (two slots for rotation) | Vercel env vars (ingest project); HAE header |
+| `MCP_TOKEN`, `MCP_TOKEN_NEXT` | different 256-bit secrets | Vercel env vars (MCP project); Claude connector API-key field |
+| `INGEST_DB_URL` | connection string for `ingest_writer` through the Supabase pooler (transaction mode) | Vercel env var, ingest project only |
+| `MCP_DB_URL` | connection string for `mcp_reader` through the pooler | Vercel env var, MCP project only |
+| `USER_TZ` | default `Asia/Kolkata`; **fallback only** for samples that carry no UTC offset (normally the day follows the offset Apple recorded) | env var |
+| Environments | `local` (Supabase CLI for Postgres, `uvicorn` for the services, synthetic fixtures), `prod` (one Supabase project, two Vercel projects). No staging, to stay within the free tiers | – |
 
 Secrets never appear in the repo; `.env.example` lists names only.
 
@@ -128,7 +131,8 @@ Secrets never appear in the repo; `.env.example` lists names only.
 | Phone locked or offline for hours | No new data | Next unlocked run uses a rolling window and catches up; `get_sync_status` shows staleness |
 | HAE run skipped by iOS | Gap | Same as above; window re-sends the previous 1–7 days |
 | Duplicate or overlapping payload | None | Upsert on natural keys |
-| Edge Function timeout on a large payload | Partial request lost | Whole transaction rolls back; HAE retries or the next run covers it; batching keeps bodies small |
+| Vercel function timeout, cold start or oversized body on a large payload | Request fails | Whole transaction rolls back; HAE retries or the next run covers it; batching keeps bodies small; a cold start only delays the response |
+| Vercel Hobby limit exceeded | Feature paused for about 30 days | Usage is a tiny fraction of the allowance; if it happens, switch the affected service to Cloud Run |
 | Supabase project paused (idle) | Ingest fails | Hourly ingest prevents it; if it happens, restore from the dashboard and run a replay |
 | Token leaked | Unauthorised writes or reads | Rotate to the `_NEXT` slot, update HAE or connector, retire the old one ([07](07-security-and-privacy.md#secret-rotation)) |
 | HAE changes format | Rows rejected | `ingest_batch` shows rejections; adapter is the only code to update |

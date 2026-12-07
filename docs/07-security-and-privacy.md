@@ -7,9 +7,9 @@ Status: proposed. Health data is among the most sensitive personal data; this de
 | Asset | Sensitivity | Where |
 |---|---|---|
 | Health samples and workouts | High | Postgres `health` schema |
-| `INGEST_TOKEN` | High (allows writing false data) | HAE header, function secret |
-| `MCP_TOKEN` | High (allows reading all health data via tools) | Claude connector settings, function secret |
-| Database credentials (`ingest_writer`, `mcp_reader`, owner) | Critical | function secrets, your password manager |
+| `INGEST_TOKEN` | High (allows writing false data) | HAE header, Vercel env var (ingest project) |
+| `MCP_TOKEN` | High (allows reading all health data via tools) | Claude connector settings, Vercel env var (MCP project) |
+| Database credentials (`ingest_writer`, `mcp_reader`, owner) | Critical | Vercel env vars (each project gets only its own role), your password manager |
 | Source code and docs | Low, but public | GitHub |
 
 Actors considered: an internet attacker with no credentials; someone who finds a leaked token; a malicious or compromised third-party content source feeding Claude; a mistake by the owner (for example committing a secret).
@@ -25,20 +25,21 @@ Actors considered: an internet attacker with no credentials; someone who finds a
 | T5 | Prompt injection through data | Model manipulated | No free text stored or returned ([06 §4](06-mcp-design.md#4-prompt-injection-and-safety-design)) |
 | T6 | Prompt injection from other content leading to exfiltration of health data | Disclosure | Connector hygiene (separate chats, ask-before-use), read-only server cannot itself send data anywhere |
 | T7 | Data API exposure (Supabase auto-REST with the `anon` key) | Public read of tables | `health` and `api` schemas not exposed; RLS enabled and forced; no policies for `anon` or `authenticated`; verified by an automated test using the `anon` key |
-| T8 | Over-privileged service key used in a function | Total compromise on a bug | `service_role` is never used by either function; scoped roles instead |
+| T8 | Over-privileged service key used in a service | Total compromise on a bug | `service_role` is never used; scoped roles instead, and each Vercel project holds only one role's credential |
 | T9 | Replay or tampering in transit | Wrong data | TLS only; ingest is idempotent so replays are harmless; tampering requires the token |
 | T10 | Denial of service or cost overrun | Outage | Rate limits, payload caps, free-tier quotas are far above expected use |
 | T11 | Vendor compromise (HAE or Supabase) | Disclosure | Minimise what HAE can reach (it only holds the ingest token, which cannot read); Supabase project secured with MFA; HAE states it does not collect data and has no third-party SDKs (vendor claim, not verified) |
 | T12 | Accidental publication of data or secrets in the public repo | Permanent disclosure | See §5 |
 | T13 | Lost phone | Local data exposure | Standard iOS device protections; rotate ingest token; HealthKit is encrypted at rest and locked when the device is locked |
+| T14 | Traffic spike or abuse exhausts Vercel Hobby limits | Feature paused for about 30 days | Token check is the first operation, cheap rejection, rate limiting, tiny normal usage; fallback host documented |
 
 ## 3. Authentication and secrets
 
 | Secret | Strength | Storage | Rotation |
 |---|---|---|---|
-| Ingest token | 256-bit random, base64url | function secret; HAE headers | every 6–12 months or on suspicion |
-| MCP token | 256-bit random, different value | function secret; Claude connector request headers | same |
-| DB role passwords | 32+ random chars | function secrets; password manager | on suspicion |
+| Ingest token | 256-bit random, base64url | Vercel env var (ingest project); HAE headers | every 6–12 months or on suspicion |
+| MCP token | 256-bit random, different value | Vercel env var (MCP project); Claude connector API-key field | same |
+| DB role passwords | 32+ random chars | Vercel env vars; password manager | on suspicion |
 | Supabase account | MFA enabled | – | – |
 
 ### Secret rotation

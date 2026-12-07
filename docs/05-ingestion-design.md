@@ -6,10 +6,10 @@ Status: proposed · Payload field names below come from Health Auto Export's pub
 
 | Item | Specification |
 |---|---|
-| URL | `POST https://<project>.supabase.co/functions/v1/ingest/v1/hae` (versioned path so a future exporter can use `/v1/<other>`) |
-| Auth | `Authorization: Bearer <INGEST_TOKEN>`. The function's built-in JWT check is disabled because auth is a static secret, so the function itself must enforce it on every request |
+| URL | `POST https://<ingest-host>/v1/hae` (versioned path so a future exporter can use `/v1/<other>`). Served by the `kaya-ingest` Vercel project |
+| Auth | `Authorization: Bearer <INGEST_TOKEN>`, enforced by the service itself on every request (a FastAPI dependency); there is no platform-level auth in front of it |
 | Content type | `application/json`; anything else → 415 |
-| Body limit | Reject above 1 MB → 413 (limit to be tuned after spike S2; HAE batching keeps bodies small) |
+| Body limit | Reject above 1 MB → 413 (also below the platform's own request-size limit; tuned after spike S2; HAE batching keeps bodies small) |
 | Methods | POST only; `GET /ingest/health` returns `{"ok":true}` with no data and no auth (used by an uptime check, reveals nothing) |
 | Request headers consumed | `automation-name`, `automation-id`, `automation-aggregation`, `automation-period`, `session-id` (length-limited, informational) |
 

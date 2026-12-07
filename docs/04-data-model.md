@@ -183,7 +183,7 @@ Units are read from the payload's `units` field, never assumed. An unknown unit 
 
 | Role | Can | Cannot |
 |---|---|---|
-| `postgres` / migration owner | create objects, run migrations | – (used only from the CLI, never by functions) |
+| `postgres` / migration owner | create objects, run migrations | – (used only from the CLI, never by the services) |
 | `ingest_writer` | INSERT and UPDATE on `health.*` ingest and sample tables; SELECT on those it must read for upserts | DELETE, anything on `api`, anything outside `health`, DDL |
 | `purge_job` | DELETE on `raw_payload` and `mcp_audit` expired rows | everything else |
 | `mcp_reader` | SELECT on `api.*` views; INSERT on `mcp_audit` | any SELECT on `health.*`, any write elsewhere |

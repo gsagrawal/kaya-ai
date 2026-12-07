@@ -15,9 +15,9 @@ A personal, near-zero-cost pipeline that moves Apple Health / Apple Watch data i
 flowchart LR
   W[Apple Watch] --> H[(HealthKit on iPhone)]
   H --> HAE["Health Auto Export<br/>REST API automations"]
-  HAE -- "HTTPS POST + bearer token" --> ING["Ingest endpoint<br/>Supabase Edge Function"]
+  HAE -- "HTTPS POST + bearer token" --> ING["Ingest service<br/>Python on Vercel"]
   ING -- "validated, idempotent upsert" --> DB[("Postgres<br/>private schema, RLS on")]
-  DB -- "SELECT on views only" --> MCP["Read-only MCP server<br/>remote HTTPS, stateless"]
+  DB -- "SELECT on views only" --> MCP["Read-only MCP server<br/>FastMCP on Vercel, stateless"]
   C["Claude web / mobile<br/>custom connector"] -- "HTTPS + bearer header" --> MCP
 ```
 
@@ -29,9 +29,10 @@ Ask Claude things like "how did my resting heart rate and sleep trend over the l
 |---|---|---|
 | iPhone to cloud | **Health Auto Export (HAE) Premium**, REST API automations | No Mac, Xcode or $99 Apple account; no 7-day re-signing. Costs about USD 7/year or 25 once. |
 | Database | **Supabase Postgres, free tier**, private schema, RLS enabled | Free, managed, SQL. Pausing after a week idle is a known risk, mitigated by hourly ingest. |
-| Ingest | **Supabase Edge Function**, bearer token, validate, upsert on natural keys | Idempotent by construction; replayable for the 90-day backfill. |
-| Reading | **Purpose-built read-only MCP server** with 8 narrow tools. Not Supabase's own MCP. | No arbitrary SQL, no free-text in responses, minimal blast radius. |
-| MCP auth | **Static bearer token** via the connector's request headers; OAuth as fallback | Simple and reliable; verified in spike S3 before build. |
+| Ingest | **Python (FastAPI) service on Vercel Hobby**, bearer token, validate, upsert on natural keys | Idempotent by construction; replayable for the 90-day backfill. |
+| Reading | **Purpose-built read-only MCP server (FastMCP, Python)** with 8 narrow tools. Not Supabase's own MCP. | No arbitrary SQL, no free-text in responses, minimal blast radius. |
+| Hosting | **Vercel Hobby** (free, personal use): two projects from one repo, one for ingest and one for MCP. Cloud Run is the fallback | Python-native, scales to zero without a minute-long wake-up, and a Hobby overrun pauses the feature rather than billing you. See [ADR-005](docs/10-decision-log.md#adr-005--mcp-and-ingest-hosting). |
+| MCP auth | **Static bearer token** via the connector's API-key sign-in (`Authorization: Bearer`); OAuth as fallback | Simple and reliable; verified in spike S3 before build. |
 | Granularity | Hourly for continuous metrics, event-level for sparse ones, per-night sleep | Fits the 500 MB free tier for many years. |
 
 Alternatives that were evaluated and rejected, with reasons, are in [docs/02](docs/02-options-analysis.md).

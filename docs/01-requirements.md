@@ -71,9 +71,10 @@ Give one person's Claude conversations (claude.ai web and the Claude mobile app)
 1. The MCP server must be **remote HTTPS** (claude.ai connectors call servers from Anthropic's cloud, not from the device), so no stdio, no localhost.
 2. Auth must be a bearer token or OAuth. Claude's connector dialog supports static request headers (documented as beta) and OAuth.
 3. Claude gets read-only access.
-4. Free tiers only. Supabase Free has a 500 MB database, 5 GB egress, 500k Edge Function invocations per month, and **pauses a project after a week of low activity**.
+4. Free tiers only. Supabase Free has a 500 MB database, 5 GB egress, and **pauses a project after a week of low activity**.
 5. HealthKit data is only readable while the iPhone is unlocked, so delivery is bursty and delayed.
 6. The repository is public.
+7. Python services are hosted on **Vercel Hobby**, which is for personal, non-commercial use only and enforces monthly usage limits; the design must stay far below them and must not be repurposed commercially.
 
 ## 7. Assumptions
 
@@ -85,6 +86,7 @@ Give one person's Claude conversations (claude.ai web and the Claude mobile app)
 | A4 | HAE's summarised export de-duplicates overlapping sources (iPhone and Watch steps) | Double counting. Spike S1 must prove this before build |
 | A5 | claude.ai accepts a static `Authorization` header on your plan | Fall back to OAuth ([ADR-006](10-decision-log.md#adr-006--mcp-authentication)) |
 | A6 | The person grants HAE "All Recorded Data" access (needed for backfill beyond 30 days) | Backfill limited to the granted window |
+| A7 | Vercel Hobby limits (invocations, function duration, request body size) comfortably exceed about 100 small requests a day | Move to Google Cloud Run's free tier (needs a billing account) |
 
 ## 8. Acceptance criteria (system level)
 

@@ -83,21 +83,23 @@ A small server exposing a handful of typed tools that run fixed, parameterised q
 | Blast radius | A leaked connector token exposes only what the tools can return: dated numbers, no SQL, no schema, no raw payloads |
 | Injection surface | Responses are numbers, dates and enums only; free text from HealthKit is never stored in analytics tables or returned |
 | Token efficiency | Tools return pre-aggregated, unit-labelled JSON (for example a daily summary) instead of making the model compose SQL and aggregate rows |
-| Auth | Static bearer via the connector's request headers (beta, documented) or OAuth later |
+| Auth | Static bearer via the connector's API-key sign-in (sent as `Authorization: Bearer`; Anthropic's engineering docs describe static headers as beta) or OAuth later |
 | Cost | Free on either hosting option below |
 | Effort | Low: eight small tools |
 
-### C2 hosting options
+### C2 hosting options (Python, per your decision)
 
 | Option | Fit | Notes |
 |---|---|---|
-| **H1: Supabase Edge Function (TypeScript)**, stateless Streamable HTTP | **Preferred** | Same free project and one vendor; no instance to spin down; co-located with Postgres. Not FastMCP |
-| **H2: FastMCP (Python) on a free container host** | Fallback | Python matches your skills. Free hosts commonly sleep idle services and add tens of seconds of cold start, which risks connector timeouts. Free-tier terms for Cloud Run, Render and others are ❓ and need spike S7 before choosing |
-| H3: Cloudflare Workers (Python beta) | Not recommended now | Beta runtime for Python; unproven with FastMCP |
+| **H1: Vercel Hobby (Python runtime, ASGI)** | **Preferred** | Free for personal, non-commercial use. FastAPI runs natively on the Python runtime (3.12 to 3.14). Scale-to-zero with no minute-long wake-up; exceeding a Hobby limit makes the feature unavailable for about 30 days rather than billing you. Caveats: serverless cold starts (unmeasured), function region versus database region, request-body size limit (to verify), and FastMCP on Vercel is documented by the community rather than by Vercel (S7) |
+| **H2: Google Cloud Run** | Fallback | Generous free tier and an official FastMCP streamable-HTTP tutorial, but it needs a billing account (card). Deploy as publicly invokable and enforce our own bearer token, because the tutorial's IAM-only mode cannot be used by Claude's connector |
+| H3: Render free | Rejected | Spins down after 15 idle minutes and takes about a minute to wake: connector calls would time out |
+| H4: Fly.io, Koyeb | Rejected | No free tier for new accounts; Koyeb requires a paid plan since February 2026 |
+| H5: Supabase Edge Functions (TypeScript) | Rejected by language choice | Remains the no-Python option if hosting problems appear |
 
 ### Recommendation
 
-**C2 on H1.** If you prefer to maintain it in Python (question Q9), use H2 after spike S7 confirms a host with acceptable cold starts. The tool contract in [06](06-mcp-design.md) is identical either way.
+**C2 on H1.** Two small Vercel projects from one repository: `kaya-ingest` (FastAPI) and `kaya-mcp` (FastMCP). Keeping them separate means each holds only its own token and database credential. If spike S7 shows unacceptable cold starts or limits, move to H2 without changing the tool contract in [06](06-mcp-design.md).
 
 ## 3. Cost summary
 
@@ -105,8 +107,9 @@ A small server exposing a handful of typed tools that run fixed, parameterised q
 |---|---|---|
 | Health Auto Export Premium | USD 6.99/year or 24.99 lifetime (US prices) | Confirm in your App Store region |
 | Supabase Free | USD 0 | 500 MB DB, 5 GB egress, 500k function invocations/month, 2 active projects; **pauses after 1 week of inactivity**, which hourly ingest prevents |
-| Claude plan | existing | Custom connectors are available on Free, Pro, Max, Team and Enterprise (Free limited to one) |
+| Vercel Hobby | USD 0 | Personal, non-commercial use only; two projects; overrun pauses the feature for about 30 days instead of billing |
+| Claude plan | existing (Pro) | Custom connectors are available on Free (limited to one), Pro, Max, Team and Enterprise |
 | GitHub public repo and Actions | USD 0 | |
 | Apple Developer Program | USD 0 | Not needed for option B |
 
-Capacity: under about 7 MB of growth per year at the chosen grain plus a constant raw-payload buffer, so the 500 MB cap is not a constraint for decades ([04](04-data-model.md#7-sizing)). Edge Function usage: roughly 100 invocations/day, far below 500k/month.
+Capacity: under about 7 MB of growth per year at the chosen grain plus a constant raw-payload buffer, so the 500 MB cap is not a constraint for decades ([04](04-data-model.md#7-sizing)). Vercel usage: roughly 100 function invocations a day, far below Hobby's monthly allowances.
