@@ -14,7 +14,7 @@ create table health.ingest_batch (
   n_upserted       int not null default 0 check (n_upserted >= 0),
   n_deleted        int not null default 0 check (n_deleted >= 0),
   n_rejected       int not null default 0 check (n_rejected >= 0),
-  reject_summary   jsonb not null default '{}',   -- counts by reason code, never raw values
+  reject_summary   jsonb not null default '{}' check (health.is_count_map(reject_summary)),  -- counts by reason code, never raw values
   duration_ms      int check (duration_ms >= 0)
 );
 create index ingest_batch_stream_received_idx on health.ingest_batch (stream, received_at desc);

@@ -27,6 +27,20 @@ returns date
 language sql immutable parallel safe
 as $$ select ((ts at time zone 'UTC') + make_interval(mins => tz_offset_min))::date $$;
 
+-- True for a small JSON object whose values are all non-negative integers, e.g. {"bad_date": 3}.
+-- Used to keep ingest_batch.reject_summary to counts by reason code, never raw values.
+create function health.is_count_map(j jsonb)
+returns boolean
+language sql immutable parallel safe
+as $$
+  select jsonb_typeof(j) = 'object'
+     and pg_column_size(j) <= 1024
+     and not exists (
+       select 1 from jsonb_each(j) as e(k, v)
+       where jsonb_typeof(e.v) <> 'number' or e.v::text !~ '^[0-9]+$'
+     )
+$$;
+
 -- Keeps updated_at honest on every UPDATE, whatever the writer sends.
 create function health.touch_updated_at()
 returns trigger

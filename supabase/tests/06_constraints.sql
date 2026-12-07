@@ -111,6 +111,18 @@ select pg_temp.expect('app_version too long', $$insert into health.ingest_batch 
   values (gen_random_uuid(), 'hourly', 'ok', repeat('x', 33))$$, '23514');
 select pg_temp.expect('negative count', $$insert into health.ingest_batch (client_batch_id, stream, status, n_rejected)
   values (gen_random_uuid(), 'hourly', 'ok', -1)$$, '23514');
+select pg_temp.expect('reject_summary of counts', $$insert into health.ingest_batch (client_batch_id, stream, status, reject_summary)
+  values (gen_random_uuid(), 'hourly', 'partial', '{"bad_date": 3, "out_of_range": 12}')$$, 'ok');
+select pg_temp.expect(label, format($$insert into health.ingest_batch (client_batch_id, stream, status, reject_summary)
+  values (gen_random_uuid(), 'hourly', 'partial', %L)$$, js), '23514')
+from (values
+  ('reject_summary with a text value',   '{"bad_date": "2025-01-01T00:00+00"}'),
+  ('reject_summary with a nested value', '{"bad_date": {"value": 120}}'),
+  ('reject_summary with a fraction',     '{"bad_date": 1.5}'),
+  ('reject_summary with a negative',     '{"bad_date": -1}'),
+  ('reject_summary as an array',         '[1, 2]'),
+  ('reject_summary too large',           (select jsonb_object_agg('k' || i, 1)::text from generate_series(1, 200) as i))
+) as t(label, js);
 select pg_temp.expect('unknown stream', $$insert into health.ingest_batch (client_batch_id, stream, status)
   values (gen_random_uuid(), 'steps', 'ok')$$, '22P02');
 
