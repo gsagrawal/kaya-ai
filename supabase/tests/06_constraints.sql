@@ -113,6 +113,8 @@ select pg_temp.expect('negative count', $$insert into health.ingest_batch (clien
   values (gen_random_uuid(), 'hourly', 'ok', -1)$$, '23514');
 select pg_temp.expect('reject_summary of counts', $$insert into health.ingest_batch (client_batch_id, stream, status, reject_summary)
   values (gen_random_uuid(), 'hourly', 'partial', '{"bad_date": 3, "out_of_range": 12}')$$, 'ok');
+select pg_temp.expect('reject_summary with a whole number written 3.0', $$insert into health.ingest_batch (client_batch_id, stream, status, reject_summary)
+  values (gen_random_uuid(), 'hourly', 'partial', '{"bad_date": 3.0}')$$, 'ok');
 select pg_temp.expect(label, format($$insert into health.ingest_batch (client_batch_id, stream, status, reject_summary)
   values (gen_random_uuid(), 'hourly', 'partial', %L)$$, js), '23514')
 from (values

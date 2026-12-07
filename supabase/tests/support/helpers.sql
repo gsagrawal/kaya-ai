@@ -54,6 +54,14 @@ language sql as $$
   returning id
 $$;
 
+-- Same, with a chosen receipt time.
+create function tests.new_batch_at(received timestamptz) returns uuid
+language sql as $$
+  insert into health.ingest_batch (client_batch_id, stream, status, received_at)
+  values (gen_random_uuid(), 'hourly', 'ok', received)
+  returning id
+$$;
+
 -- Empties every health table so a test can build its own scenario (run as the owner).
 create function tests.wipe() returns void
 language plpgsql as $$

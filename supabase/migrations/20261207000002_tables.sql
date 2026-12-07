@@ -23,9 +23,28 @@ create index ingest_batch_stream_received_idx on health.ingest_batch (stream, re
 create table health.raw_payload (
   batch_id    uuid primary key references health.ingest_batch (id),
   body        jsonb not null,
-  expires_at  timestamptz not null default now() + interval '14 days'
+  expires_at  timestamptz not null   -- always batch received_at + 14 days, set by the trigger below
 );
 create index raw_payload_expires_idx on health.raw_payload (expires_at);
+
+-- The 14-day window starts at the batch's receipt, not at the write, so a late or repeated write cannot
+-- extend it, and nothing can be attached to a batch whose window has closed.
+create function health.set_payload_expiry()
+returns trigger
+language plpgsql
+as $$
+begin
+  select received_at + interval '14 days' into new.expires_at
+  from health.ingest_batch where id = new.batch_id;
+  if new.expires_at <= now() then
+    raise exception 'raw_payload retention window of batch % has closed', new.batch_id
+      using errcode = 'check_violation';
+  end if;
+  return new;
+end
+$$;
+create trigger set_expiry before insert on health.raw_payload
+  for each row execute function health.set_payload_expiry();
 
 -- 2.3 Hourly statistics -----------------------------------------------------------------------
 create table health.metric_hourly (
