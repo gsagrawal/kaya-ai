@@ -29,3 +29,8 @@ __pycache__/
 .vscode/
 coverage/
 dist/
+ios/Config.xcconfig
+*.mobileprovision
+xcuserdata/
+DerivedData/
+*.xcuserstate

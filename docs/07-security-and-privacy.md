@@ -7,7 +7,7 @@ Status: proposed. Health data is among the most sensitive personal data; this de
 | Asset | Sensitivity | Where |
 |---|---|---|
 | Health samples and workouts | High | Postgres `health` schema |
-| `INGEST_TOKEN` | High (allows writing false data) | HAE header, Vercel env var (ingest project) |
+| `INGEST_TOKEN` | High (allows writing false data) | iOS Keychain (app), Vercel env var (ingest project) |
 | `MCP_TOKEN` | High (allows reading all health data via tools) | Claude connector settings, Vercel env var (MCP project) |
 | Database credentials (`ingest_writer`, `mcp_reader`, owner) | Critical | Vercel env vars (each project gets only its own role), your password manager |
 | Source code and docs | Low, but public | GitHub |
@@ -28,16 +28,18 @@ Actors considered: an internet attacker with no credentials; someone who finds a
 | T8 | Over-privileged service key used in a service | Total compromise on a bug | `service_role` is never used; scoped roles instead, and each Vercel project holds only one role's credential |
 | T9 | Replay or tampering in transit | Wrong data | TLS only; ingest is idempotent so replays are harmless; tampering requires the token |
 | T10 | Denial of service or cost overrun | Outage | Rate limits, payload caps, free-tier quotas are far above expected use |
-| T11 | Vendor compromise (HAE or Supabase) | Disclosure | Minimise what HAE can reach (it only holds the ingest token, which cannot read); Supabase project secured with MFA; HAE states it does not collect data and has no third-party SDKs (vendor claim, not verified) |
+| T11 | Vendor compromise (Supabase, Vercel) or a malicious dependency in the app | Disclosure | The iOS app has no third-party code and no telemetry; the phone holds only the ingest token, which cannot read; Supabase and Vercel accounts secured with MFA |
 | T12 | Accidental publication of data or secrets in the public repo | Permanent disclosure | See §5 |
-| T13 | Lost phone | Local data exposure | Standard iOS device protections; rotate ingest token; HealthKit is encrypted at rest and locked when the device is locked |
+| T13 | Lost phone | Local data exposure, token theft | The token sits in the Keychain behind the device passcode; HealthKit is encrypted at rest and locked when the device is locked; rotate the ingest token (it can write but not read) |
+| T15 | App source or signing identifiers in the public repo reveal personal details | Targeting, impersonation | Team ID, bundle identifier and server URL live in an ignored `Config.xcconfig`; only `Config.example.xcconfig` is committed |
+| T16 | App reads more HealthKit data than needed | Over-collection | Read-only permissions for the listed types only; no routes, no clinical records ([11 §3](11-ios-app-design.md#3-permissions)) |
 | T14 | Traffic spike or abuse exhausts Vercel Hobby limits | Feature paused for about 30 days | Token check is the first operation, cheap rejection, rate limiting, tiny normal usage; fallback host documented |
 
 ## 3. Authentication and secrets
 
 | Secret | Strength | Storage | Rotation |
 |---|---|---|---|
-| Ingest token | 256-bit random, base64url | Vercel env var (ingest project); HAE headers | every 6–12 months or on suspicion |
+| Ingest token | 256-bit random, base64url | Vercel env var (ingest project); iOS Keychain | every 6–12 months or on suspicion |
 | MCP token | 256-bit random, different value | Vercel env var (MCP project); Claude connector API-key field | same |
 | DB role passwords | 32+ random chars | Vercel env vars; password manager | on suspicion |
 | Supabase account | MFA enabled | – | – |
@@ -45,7 +47,7 @@ Actors considered: an internet attacker with no credentials; someone who finds a
 ### Secret rotation
 
 1. Generate the new token and set it as `*_TOKEN_NEXT`.
-2. Update the client (HAE header or Claude connector header) to the new value.
+2. Update the client (the app's token setting or the Claude connector header) to the new value.
 3. Confirm the new token works (`ingest_batch` shows a batch; an MCP call succeeds).
 4. Promote `*_TOKEN_NEXT` to `*_TOKEN` and clear the old value.
 
@@ -65,9 +67,10 @@ During step 2 both are accepted, so there is no outage.
 
 | Rule | Mechanism |
 |---|---|
-| No real health data, ever | Only synthetic fixtures in the repo; `.gitignore` blocks `*.hae`, `export.xml`, `health-auto-export-*`, `backfill-input/` |
+| No real health data, ever | Only synthetic fixtures in the repo; `.gitignore` blocks `export.xml`, `exports/`, `backfill-input/` |
 | No secrets | `.env` ignored; `.env.example` lists variable names only; secret scanning (gitleaks) in a pre-commit hook and in CI; GitHub secret scanning and push protection enabled on the repo |
 | No identifying infrastructure details | Docs use placeholders (`<project>`); the Supabase project reference and function URLs are not committed |
+| App identifiers | Team ID, bundle identifier and server URL stay in the ignored `ios/Config.xcconfig` |
 | Fixtures labelled | Synthetic fixtures live in `fixtures/` with a README stating they are invented |
 | Review before publishing | A pre-push checklist in the implementation plan; history is scanned before the repo is made public if it ever held anything questionable |
 | Git history | Commit email privacy set to the GitHub no-reply address |
@@ -98,4 +101,5 @@ See [06 §4](06-mcp-design.md#4-prompt-injection-and-safety-design) for the desi
 - [ ] gitleaks clean on full history
 - [ ] GitHub push protection on
 - [ ] Rotation rehearsed once
+- [ ] iOS app: token only in the Keychain, no third-party packages, no logging of health values, `Config.xcconfig` ignored
 - [ ] Connector only enabled in chats without untrusted-content tools

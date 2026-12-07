@@ -14,23 +14,23 @@ Give one person's Claude conversations (claude.ai web and the Claude mobile app)
 
 ## 3. Data inventory
 
-"Stored grain" is the granularity kept in the database. HAE names are what Health Auto Export is expected to call each metric; they are **unverified** until spike S1 captures a real payload ([08](08-feasibility-and-risks.md#spikes)).
+"Stored grain" is the granularity kept in the database. The "How the app reads it" column names the HealthKit query used by the iOS app ([11 §4](11-ios-app-design.md#4-sync-streams)); the first real run is checked against the Health app in spike S5 ([08](08-feasibility-and-risks.md#spikes)).
 
-| ID | Requested item | HealthKit type | Expected HAE name | Stored grain | Notes |
+| ID | Requested item | HealthKit type | How the app reads it | Stored grain | Notes |
 |---|---|---|---|---|---|
-| D1 | Active energy | `HKQuantityTypeIdentifierActiveEnergyBurned` | `active_energy` | hourly sum | Daily value = sum of hours |
-| D2 | Resting energy | `HKQuantityTypeIdentifierBasalEnergyBurned` | `basal_energy_burned` | hourly sum | "Resting energy" in the request means basal (resting) *calories*, not resting heart rate |
-| D3 | Total energy | derived | none | derived | Active + resting. Never ingested, always computed |
-| D4 | Steps | `HKQuantityTypeIdentifierStepCount` | `step_count` | hourly sum | |
-| D5 | Heart rate (avg, peak) | `HKQuantityTypeIdentifierHeartRate` | `heart_rate` | hourly min / avg / max | Daily peak = max of hourly max; daily average is an approximation (see [04](04-data-model.md#daily-derivations)) |
-| D6 | Resting heart rate | `HKQuantityTypeIdentifierRestingHeartRate` | `resting_heart_rate` | daily | Apple's own daily estimate |
-| D7 | Workouts | `HKWorkout` | workouts array (v2) | one row per workout | Type, start, end, duration, distance, active and total energy, avg / max / min heart rate. No routes, no per-second HR |
-| D8 | Sleep | `HKCategoryTypeIdentifierSleepAnalysis` | `sleep_analysis` | one row per night | Stage durations, sleep start/end, in-bed time |
-| D9 | Body mass | `HKQuantityTypeIdentifierBodyMass` | `weight_body_mass` | per measurement | |
-| D10 | Body fat | `HKQuantityTypeIdentifierBodyFatPercentage` | `body_fat_percentage` | per measurement | Stored as percent (0–100) |
-| D11 | Waist circumference | `HKQuantityTypeIdentifierWaistCircumference` | `waist_circumference` | per measurement | Usually manual entry |
-| D12 | Blood pressure | `HKCorrelationTypeIdentifierBloodPressure` | `blood_pressure` | per reading | Systolic and diastolic together |
-| D13 | VO2 max | `HKQuantityTypeIdentifierVO2Max` | `vo2_max` | per measurement | Apple Watch estimate |
+| D1 | Active energy | `HKQuantityTypeIdentifierActiveEnergyBurned` | statistics query, hourly sum | hourly sum | Daily value = sum of hours |
+| D2 | Resting energy | `HKQuantityTypeIdentifierBasalEnergyBurned` | statistics query, hourly sum | hourly sum | "Resting energy" in the request means basal (resting) *calories*, not resting heart rate |
+| D3 | Total energy | derived | computed in the database | derived | Active + resting. Never ingested, always computed |
+| D4 | Steps | `HKQuantityTypeIdentifierStepCount` | statistics query, hourly sum | hourly sum | |
+| D5 | Heart rate (avg, peak) | `HKQuantityTypeIdentifierHeartRate` | statistics query, hourly min/avg/max | hourly min / avg / max | Daily peak = max of hourly max; daily average is an approximation (see [04](04-data-model.md#daily-derivations)) |
+| D6 | Resting heart rate | `HKQuantityTypeIdentifierRestingHeartRate` | anchored query, samples | daily | Apple's own daily estimate |
+| D7 | Workouts | `HKWorkout` | anchored query, workouts | one row per workout | Type, start, end, duration, distance, active and total energy, avg / max / min heart rate. No routes, no per-second HR |
+| D8 | Sleep | `HKCategoryTypeIdentifierSleepAnalysis` | anchored query, stage segments | stage segments; one night per view row | Stage durations, sleep start/end, in-bed time. Nights are built from segments in the database |
+| D9 | Body mass | `HKQuantityTypeIdentifierBodyMass` | anchored query, samples | per measurement | |
+| D10 | Body fat | `HKQuantityTypeIdentifierBodyFatPercentage` | anchored query, samples | per measurement | Stored as percent (0–100) |
+| D11 | Waist circumference | `HKQuantityTypeIdentifierWaistCircumference` | anchored query, samples | per measurement | Usually manual entry |
+| D12 | Blood pressure | `HKCorrelationTypeIdentifierBloodPressure` | anchored query, correlation | per reading | Systolic and diastolic together |
+| D13 | VO2 max | `HKQuantityTypeIdentifierVO2Max` | anchored query, samples | per measurement | Apple Watch estimate |
 
 ## 4. Functional requirements
 
@@ -53,12 +53,12 @@ Give one person's Claude conversations (claude.ai web and the Claude mobile app)
 
 | ID | Category | Requirement | Measure |
 |---|---|---|---|
-| NFR-1 | Cost | Recurring cost ≤ the HAE Premium price; all other components on free tiers | USD 0 infra |
+| NFR-1 | Cost | USD 0 recurring: free Apple account, free-tier hosting and database | USD 0 infra |
 | NFR-2 | Security | No unauthenticated endpoint. Separate secrets for ingest and for reading | Pentest checklist in [07](07-security-and-privacy.md) |
 | NFR-3 | Security | RLS enabled on every table; no table readable by `anon` or `authenticated` | Automated RLS test |
 | NFR-4 | Privacy | No health data, secrets or real samples in the public repository | Secret scan in CI; synthetic fixtures only |
 | NFR-5 | Injection safety | MCP responses contain no free-text fields that originate from HealthKit or other apps | Contract test: response schemas contain only numbers, dates and enums |
-| NFR-6 | Freshness | While the iPhone is unlocked and online, data is at most about 2 hours behind | Observed in spike S4; HAE cadence is best-effort |
+| NFR-6 | Freshness | While the iPhone is unlocked and online, data is at most about 2 hours behind | Observed in spike S4; background delivery is best-effort and depends on free signing (S1) |
 | NFR-7 | Reliability | Ingest survives retries, duplicates and partial failures without data loss | Replay tests |
 | NFR-8 | Performance | Any MCP tool answers in < 2 s typical, hard cap 10 s; responses ≤ about 8 KB by default | Load check on seeded data |
 | NFR-9 | Capacity | ≥ 10 years of data fit in the 500 MB free database | Sizing in [04](04-data-model.md#7-sizing) |
@@ -83,9 +83,9 @@ Give one person's Claude conversations (claude.ai web and the Claude mobile app)
 | A1 | One iPhone is the sole writer to HealthKit that matters, with Apple Watch paired | Source de-duplication needs revisiting |
 | A2 | Metric units are acceptable (Q4) | Change the conversion table |
 | A3 | Hourly grain is sufficient (Q6) | Raise grain for HR only, or sample workouts more finely |
-| A4 | HAE's summarised export de-duplicates overlapping sources (iPhone and Watch steps) | Double counting. Spike S1 must prove this before build |
+| A4 | HealthKit statistics queries merge overlapping sources (iPhone and Watch steps) as the Health app does | Double counting. Spike S5 checks this before relying on totals |
 | A5 | claude.ai accepts a static `Authorization` header on your plan | Fall back to OAuth ([ADR-006](10-decision-log.md#adr-006--mcp-authentication)) |
-| A6 | The person grants HAE "All Recorded Data" access (needed for backfill beyond 30 days) | Backfill limited to the granted window |
+| A6 | The person grants the app "All Recorded Data" access (needed for backfill beyond 30 days) | Backfill limited to the granted window |
 | A7 | Vercel Hobby limits (invocations, function duration, request body size) comfortably exceed about 100 small requests a day | Move to Google Cloud Run's free tier (needs a billing account) |
 
 ## 8. Acceptance criteria (system level)
@@ -97,3 +97,5 @@ Give one person's Claude conversations (claude.ai web and the Claude mobile app)
 5. With a wrong or missing token, ingest and MCP both return 401 and no data. With the `anon` key, no table is readable.
 6. No MCP tool response contains a free-text field from the source data (contract test passes).
 7. A secret scan over the full git history finds nothing.
+| A8 | A free Apple account is enough, with a rebuild every 6 days ([ADR-011](10-decision-log.md#adr-011--signing-free-account-with-weekly-rebuild)) | Pay USD 99 per year |
+| A9 | The Mac can build for iOS 27.2 (spike S0) | Upgrade macOS or Xcode |

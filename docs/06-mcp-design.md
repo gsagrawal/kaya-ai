@@ -21,7 +21,7 @@ All tools are read-only and idempotent. Every tool is annotated `readOnlyHint: t
 
 | # | Tool | Purpose | Arguments | Returns |
 |---|---|---|---|---|
-| 1 | `get_sync_status` | Is the data fresh? Where are the gaps? | none | per stream (`activity`, `daily`, `body`, `sleep`, `workouts`): `first_sample_at`, `last_sample_at`, `last_ingested_at`, `hours_stale`; overall `status` (`fresh`, `stale`, `no_data`) |
+| 1 | `get_sync_status` | Is the data fresh? Where are the gaps? | none | per stream (`hourly`, `quantity`, `sleep`, `blood_pressure`, `workouts`): `first_sample_at`, `last_sample_at`, `last_ingested_at`, `hours_stale`; overall `status` (`fresh`, `stale`, `no_data`) |
 | 2 | `get_daily_summary` | Core day-by-day picture | `start_date`, `end_date` (default: last 7 days incl. today) | per date: steps, active_kcal, basal_kcal, total_kcal, hr_min/avg/max, resting_hr, sleep_total_h, workouts_count, workouts_minutes, weight_kg, body_fat_pct, waist_cm, vo2_max, `coverage_hours`, `is_partial` |
 | 3 | `get_workouts` | Workout list with filters | `start_date`, `end_date`, optional `workout_type` (enum), `limit` ≤ 50, `order` (`asc`, `desc`) | per workout: `workout_id`, type, local date, start/end time, duration_min, distance_km, active_kcal, total_kcal, avg/max/min hr, intensity_met, is_indoor |
 | 4 | `get_workout` | One workout in full | `workout_id` | the same fields for a single workout |

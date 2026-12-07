@@ -2,17 +2,17 @@
 
 Format: context, decision, alternatives, consequences. Status is one of **Accepted**, **Proposed** (needs your confirmation or a spike), **Superseded**. Dates are 2026-12-07 unless noted.
 
-## ADR-001 — Ingest path: Health Auto Export
+## ADR-001 — Ingest path: custom iOS app
 
-**Status:** Accepted, subject to spikes S1 and S4.
+**Status:** Accepted, subject to spike S1 (freshness only). Supersedes the earlier choice of a third-party exporter (Health Auto Export), dropped on 2026-12-07 when you ruled out third-party apps for this.
 
-**Context.** Data must leave HealthKit on an iPhone automatically. A custom iOS app needs a Mac and Xcode and, on a free Apple account, re-signing every 7 days; a paid account costs USD 99/year.
+**Context.** HealthKit data must leave the iPhone automatically, and you do not want health data to pass through a third party's app. A custom app needs a Mac and Xcode (you have one) and, on a free Apple account, re-signing every 7 days.
 
-**Decision.** Use Health Auto Export Premium with REST API automations posting to our ingest endpoint.
+**Decision.** Write a small read-only iOS app that reads HealthKit and posts `kaya.v1` batches to our ingest endpoint ([11](11-ios-app-design.md), [05](05-ingestion-design.md)). No third-party code in the app.
 
-**Alternatives.** (A) custom Swift app, rejected for cost, signing expiry and maintenance; manual XML export, rejected as not automatic; other exporters (Shortcuts, HealthPost, Health Webhook, HealthSave and similar), listed in [02](02-options-analysis.md#other-off-the-shelf-exporters-checked-2026-12-07-shallow) but not tested; HAE is chosen for its published payload format, community tooling and a free 7-day trial.
+**Alternatives.** Health Auto Export and other exporters (Shortcuts, HealthPost, Health Webhook, HealthSave and similar), listed in [02](02-options-analysis.md#other-off-the-shelf-exporters-checked-2026-12-07-shallow), rejected by you as third-party; manual XML export, rejected as not automatic.
 
-**Consequences.** No per-sample ids for metrics, so hourly natural keys are used. Scheduling is best-effort, so freshness is surfaced and windows overlap. The ingest adapter isolates the dependency.
+**Consequences.** We own the payload format, so rows can carry HealthKit UUIDs and deletions can propagate. We own the maintenance (iOS and Xcode changes) and the weekly rebuild ([ADR-011](#adr-011--signing-free-account-with-weekly-rebuild)). Freshness depends on what free signing allows ([11 §5.4](11-ios-app-design.md#54-background-strategy-under-free-signing)).
 
 ## ADR-002 — Database: Supabase Postgres on the Free plan
 
@@ -98,7 +98,7 @@ Format: context, decision, alternatives, consequences. Status is one of **Accept
 
 **Decision.** Do not invest in backup tooling in v1; rely on backfill to rebuild; keep an optional periodic export as Phase 6.
 
-**Consequences.** Data deleted from Health is not propagated (documented limitation). Loss of the project is recoverable at the cost of one backfill, provided the iPhone retains its history.
+**Consequences.** Deletions and edits in Health are propagated through soft deletes and window-replace ([ADR-012](#adr-012--deletions-window-replace-and-soft-delete)), within the re-read windows. Loss of the project is recoverable at the cost of one in-app backfill, provided the iPhone retains its history.
 
 ## ADR-009 — Repository name `kaya-ai`
 
@@ -109,3 +109,29 @@ Format: context, decision, alternatives, consequences. Status is one of **Accept
 **Decision.** `kaya-ai` ("Kaya" is Hindi for body), with a descriptive repository description and topics.
 
 **Consequences.** Short and distinct from health4ai. Some name overlap with other "Kaya AI" projects; mitigated by a clear description and topics.
+
+## ADR-011 — Signing: free account with weekly rebuild
+
+**Status:** Accepted by you; revisit after spike S1.
+
+**Context.** A free Apple account (Personal Team) signs apps for 7 days; the USD 99 per year Developer Program signs for about a year. Whether the free team can use HealthKit Background Delivery is unverified ([08 · S1](08-feasibility-and-risks.md#spikes)).
+
+**Decision.** Use the free account and rebuild and reinstall every 6 days from the Mac, with the same bundle identifier. The app warns from day 5.
+
+**Alternatives.** Pay USD 99 per year, which removes the weekly chore and may be required for background delivery. TestFlight and the App Store are not used.
+
+**Upgrade triggers.** S1 shows Background Delivery is unavailable and freshness matters; or two weekly rebuilds are missed.
+
+**Consequences.** Recurring chore and a risk of gaps (R2). No data loss, because HealthKit retains the history and the app catches up from its anchors.
+
+## ADR-012 — Deletions: window-replace and soft delete
+
+**Status:** Accepted.
+
+**Context.** Samples can be deleted or edited in the Health app. A write-only upsert would leave stale rows, and the writer role has no `DELETE`.
+
+**Decision.** Sample tables are keyed by HealthKit UUID, and anchored queries send deleted UUIDs as `deleted` items, which set `is_deleted`. Hourly statistics use window-replace: hours inside a declared window that are absent from the payload are marked deleted. Views exclude deleted rows.
+
+**Alternatives.** Hard deletes (needs a `DELETE` privilege, loses audit trail); ignore deletions (silent drift).
+
+**Consequences.** Corrections propagate within the trailing 3-day re-read and any backfill window. Older hourly deletions appear only after a backfill ([05 §5](05-ingestion-design.md#5-idempotency)).

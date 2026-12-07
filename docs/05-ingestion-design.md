@@ -1,73 +1,84 @@
 # 05 · Ingestion design
 
-Status: proposed · Payload field names below come from Health Auto Export's published format; items marked ❓ are confirmed in spike S1/S2.
+Status: proposed · The sender is the project's own iOS app ([11](11-ios-app-design.md)), so the payload format below is defined by this project and versioned (`kaya.v1`). The server is a FastAPI service on Vercel ([ADR-005](10-decision-log.md#adr-005--mcp-and-ingest-hosting)).
 
 ## 1. Endpoint contract
 
 | Item | Specification |
 |---|---|
-| URL | `POST https://<ingest-host>/v1/hae` (versioned path so a future exporter can use `/v1/<other>`). Served by the `kaya-ingest` Vercel project |
+| URL | `POST https://<ingest-host>/v1/batches`. Served by the `kaya-ingest` Vercel project |
 | Auth | `Authorization: Bearer <INGEST_TOKEN>`, enforced by the service itself on every request (a FastAPI dependency); there is no platform-level auth in front of it |
 | Content type | `application/json`; anything else → 415 |
-| Body limit | Reject above 1 MB → 413 (also below the platform's own request-size limit; tuned after spike S2; HAE batching keeps bodies small) |
-| Methods | POST only; `GET /ingest/health` returns `{"ok":true}` with no data and no auth (used by an uptime check, reveals nothing) |
-| Request headers consumed | `automation-name`, `automation-id`, `automation-aggregation`, `automation-period`, `session-id` (length-limited, informational) |
+| Body limit | Reject above 1 MB → 413 (also below the platform's own request-size limit; tuned after spike S2). The app sends at most 2,000 items per request |
+| Methods | POST only; `GET /health` returns `{"ok":true}` with no data and no auth (reveals nothing) |
+| Schema version | The body carries `"schema":"kaya.v1"`; unknown versions → 400 so an old server never misreads a new app |
 
 ### Responses
 
 | Code | Meaning | Body |
 |---|---|---|
-| 200 | Committed. Includes partial acceptance | `{"batch_id","received":N,"upserted":N,"rejected":N,"reject_reasons":{"code":count}}` |
-| 400 | Not parseable as the expected top-level structure | `{"error":"bad_request"}` |
+| 200 | Committed. Includes partial acceptance | `{"client_batch_id","received":N,"upserted":N,"deleted":N,"rejected":N,"reject_reasons":{"code":count}}` |
+| 400 | Not parseable as the expected structure, or unknown schema | `{"error":"bad_request"}` |
 | 401 | Missing or wrong token (constant-time compare; no hint which) | `{"error":"unauthorized"}` |
 | 413 / 415 | Too large / wrong type | |
 | 429 | Rate limit exceeded | `Retry-After` header |
 | 5xx | Database or internal failure; nothing was committed | `{"error":"retry"}` |
 
-Rule: **a 2xx is sent only after the transaction commits**; row-level rejects are reported in the 200 body rather than as an error, so a client with unknown retry behaviour does not loop on a payload that can never fully succeed.
+Rule: **a 2xx is sent only after the transaction commits.** The app advances its anchor only on a 2xx ([11 §5.2](11-ios-app-design.md#52-algorithm-for-one-stream)), so a lost response means a harmless resend. Row-level rejects are reported inside a 200, because retrying a row that can never be valid would loop.
 
-## 2. Processing pipeline
+## 2. Payload format `kaya.v1`
+
+### Envelope
+
+| Field | Type | Notes |
+|---|---|---|
+| schema | string | `"kaya.v1"` |
+| client_batch_id | UUID | generated per request by the app; recorded for traceability and exact-replay short-circuit |
+| installation_id | UUID | random, created at first launch; informational |
+| app_version | string | informational, length-limited |
+| sent_at | ISO 8601 with offset | informational |
+| stream | enum | `hourly`, `workouts`, `sleep`, `quantity`, `blood_pressure` |
+| window | object `{from, to}` | **required for `hourly`**, absent otherwise; ISO 8601 with offset |
+| items | array | at most 2,000 |
+
+### Items by stream
+
+Units are fixed by the contract; the app converts on the device.
+
+| Stream | Item fields | Units and rules |
+|---|---|---|
+| `hourly` | `metric` (`steps`, `active_energy`, `basal_energy`, `heart_rate`), `start` (bucket start, offset included), then `qty` for the first three, or `min`, `avg`, `max` for heart rate | count, kcal, bpm. `start` must lie on an hour boundary in its own offset and inside `window` |
+| `workouts` | `uuid`, `activity_type` (integer), `start`, `end`, `duration_s`, optional `distance_m`, `active_kcal`, `total_kcal`, `avg_hr`, `min_hr`, `max_hr`, `met`, `is_indoor` | seconds, metres, kcal, bpm. `activity_type` is mapped to an allowlisted enum on the server; unknown numbers map to `other` |
+| `sleep` | `uuid`, `start`, `end`, `stage` (`in_bed`, `asleep_unspecified`, `awake`, `core`, `deep`, `rem`) | stage is a fixed enum chosen by the app from HealthKit's category value |
+| `quantity` | `uuid`, `metric` (`resting_heart_rate`, `vo2_max`, `weight`, `body_fat`, `waist`), `start`, `value` | bpm, mL/kg·min, kg, percent 0–100, cm |
+| `blood_pressure` | `uuid`, `start`, `systolic`, `diastolic` | mmHg |
+| any stream except `hourly` | `{"uuid":…, "deleted":true}` | marks the row with that UUID deleted |
+
+Nothing in the payload is free text. Names, source or device labels, and metadata are never sent. Items are rejected if they contain unexpected string fields.
+
+## 3. Processing pipeline
 
 1. **Authenticate** against `INGEST_TOKEN` or `INGEST_TOKEN_NEXT` (constant-time).
-2. **Rate-limit** (see §6) and **size-check**.
-3. **Parse** JSON; require `data` with at least one of `metrics` or `workouts`; ignore other arrays (`ecg`, `stateOfMind`, `symptoms`, …) and count them as `ignored_type`.
-4. **Short-circuit** if the SHA-256 of the body already exists in `ingest_batch` (exact replay).
-5. **Adapt** HAE v2 JSON to canonical rows ([§3](#3-adapter-hae-v2--canonical)).
-6. **Validate** every row ([§4](#4-validation)); drop and count invalid rows.
-7. **Transaction:** insert `ingest_batch`, store `raw_payload`, upsert rows table by table, update batch counts.
-8. **Respond.**
-
-## 3. Adapter: HAE v2 → canonical
-
-| Source | Mapping |
-|---|---|
-| `data.metrics[].name` | looked up in the metric catalog ([04 §3](04-data-model.md#3-metric-catalog-the-one-place-new-metrics-are-added)); unknown names are ignored and counted as `metric_unknown` |
-| `data.metrics[].units` | unit conversion table; unknown unit → reject rows with `unit_unknown` |
-| data point `date` (`yyyy-MM-dd HH:mm:ss Z`) | parsed with its offset → UTC instant + `tz_offset_min` + `local_date` |
-| data point `qty` | value for cumulative or single-value metrics |
-| data point `Min`, `Avg`, `Max` (heart rate) | `min_val`, `avg_val`, `max_val` |
-| `blood_pressure` `systolic`, `diastolic`, `date` | one reading per `date`; if `start` and `end` differ, `start` is used as `measured_at` |
-| `sleep_analysis` (summarised) | one night per object: `sleepStart`, `sleepEnd`, `core`, `deep`, `rem`, `asleep`, `awake`, `inBed`, `totalSleep`; `night_date` = local date of `sleepEnd` |
-| `sleep_analysis` (segments) | fold segments by local night using the same rule, then write |
-| `data.workouts[]` v2 | `id` → `workout_id`; `name` → enum via allowlist (free text discarded); `start`, `end`, `duration`, `distance`, `activeEnergyBurned`, `totalEnergy`, `heartRate.{min,avg,max}`, `intensity`, `isIndoor` or `location` |
-| `source`, `metadata`, `route`, `heartRateData`, `elevation*`, `temperature`, `humidity` | **dropped** (kept only inside the 14-day `raw_payload`) |
-| Workouts v1 (legacy) | rejected with `workout_v1_unsupported`; the automation must be set to v2 |
-
-Metric name mapping and the exact hourly grouping option are confirmed against a real capture in spike S1 before this table is frozen.
+2. **Rate-limit** (§6) and **size-check**.
+3. **Parse** and validate the envelope and schema version.
+4. **Short-circuit** if `client_batch_id` was already committed: return the stored result without reprocessing (optimisation only).
+5. **Validate** every item ([§4](#4-validation)); drop and count invalid items.
+6. **Transaction:** insert `ingest_batch`, store `raw_payload`, upsert rows by key (or mark deleted), apply window-replace for `hourly`, update batch counts.
+7. **Respond.**
 
 ## 4. Validation
 
 | Check | Rule | Reject code |
 |---|---|---|
-| Timestamp parse | valid with an offset | `bad_date` |
+| Timestamp parse | ISO 8601 with an offset | `bad_date` |
 | Timestamp plausibility | after 2015-01-01 and not more than 1 day in the future | `date_out_of_range` |
 | Numeric | finite, not NaN | `bad_number` |
-| Bounds (canonical units) | see below | `out_of_range` |
-| String fields kept | none are kept from the source except enumerated values | – |
-| Unit | known and convertible | `unit_unknown` |
-| Row shape | required fields present | `missing_field` |
+| Bounds (contract units) | see below | `out_of_range` |
+| Unexpected fields | any field not in the contract | `unexpected_field` |
+| UUID | well-formed | `bad_uuid` |
+| Row shape | required fields present, `start` ≤ `end` | `missing_field` |
 
-Plausibility bounds (canonical units; deliberately wide so real data is never rejected):
+Plausibility bounds, deliberately wide so real data is never rejected:
 
 | Metric | Bound |
 |---|---|
@@ -75,13 +86,13 @@ Plausibility bounds (canonical units; deliberately wide so real data is never re
 | active or basal energy per hour | 0 – 2,000 kcal |
 | heart rate | 20 – 260 bpm; min ≤ avg ≤ max |
 | resting heart rate | 25 – 150 bpm |
-| VO2 max | 10 – 90 mL/kg/min |
+| VO2 max | 10 – 90 mL/kg·min |
 | weight | 20 – 400 kg |
 | body fat | 2 – 70 percent |
 | waist | 30 – 250 cm |
 | blood pressure | systolic 50 – 260, diastolic 30 – 160, diastolic < systolic mmHg |
-| sleep per night | each stage 0 – 16 h, total ≤ 20 h |
-| workout duration | 1 s – 24 h; distance 0 – 500 km; energy 0 – 10,000 kcal; HR 20 – 260 |
+| sleep segment | 1 s – 16 h |
+| workout | duration 1 s – 24 h; distance 0 – 500 km; energy 0 – 10,000 kcal; HR 20 – 260 bpm |
 
 ## 5. Idempotency
 
@@ -89,59 +100,44 @@ Plausibility bounds (canonical units; deliberately wide so real data is never re
 
 | Mechanism | How it provides the guarantee |
 |---|---|
-| Natural primary keys | Each row's identity is the thing it measures, for example (metric, hour), never an insert order or a request id |
-| Upsert, last write wins | `INSERT … ON CONFLICT (key) DO UPDATE` overwrites values and `updated_at`; later data for the same hour (a Watch sync arriving late) replaces earlier data |
-| Whole-request transaction | All rows of a request commit together or not at all, so a retry cannot leave half a batch |
-| Batch hash short-circuit | An identical request body is recognised and answered from the stored result without reprocessing (optimisation only; correctness does not depend on it) |
-| Rolling overlapping windows | Each automation re-sends the previous 1–7 days, so a skipped run is repaired by the next one |
-| Idempotent backfill | The backfill tool replays the same payload format through the same endpoint |
+| Sample UUIDs as keys | Workouts, sleep segments, quantity samples and blood-pressure readings are keyed by their HealthKit UUID, which is stable and unique, so identity never depends on time or order |
+| Hourly keys | Statistics buckets are keyed by (metric, bucket start) |
+| Upsert, last write wins | `INSERT … ON CONFLICT (key) DO UPDATE` overwrites values and `updated_at` |
+| Deletion by UUID | A `deleted` item sets `is_deleted` on that row (a soft delete: the writer role has no `DELETE`); a later upsert of the same UUID clears it |
+| Window replace for `hourly` | Within the declared `window`, any existing hourly row that is **not** in the payload is marked deleted. This propagates deletions and corrections inside the window. A window is committed atomically in one transaction |
+| Whole-request transaction | All rows of a request commit together or not at all |
+| Acknowledged anchors | The app advances its anchor only after a 2xx, so the worst case is a resend |
+| Rolling windows | The app re-reads the trailing 3 days of hourly data on every sync, repairing late-arriving Watch data |
 
-Test plan (automated, synthetic fixtures): send the same fixture 3 times; send two overlapping windows in both orders; send a corrected value for an existing hour; send a batch with one invalid row (valid rows committed, invalid counted); kill the function mid-transaction (nothing committed).
+Test plan (automated, synthetic fixtures): send the same fixture 3 times; send overlapping windows in both orders; send a corrected value for an existing hour; remove an hour from a re-sent window (it becomes deleted); send a `deleted` item then re-add it; send a batch with one invalid item (valid items committed, invalid counted); kill the service mid-transaction (nothing committed).
 
 ### Known limitations
 
-1. **Deletions are not propagated.** If you delete a sample in Health, an hour that becomes empty is never re-sent, so the old row remains. Impact: negligible for a personal dataset; optional later fix is a periodic full-window reconciliation that deletes rows in a re-sent range that are absent from the payload.
-2. **No sample-level identity for quantity metrics** because HAE does not provide one; the hourly bucket is the identity.
-3. **Workout id stability** across exports is undocumented (spike S1); the fallback key is a hash of (type, start, end).
-4. **Averages of averages** for daily heart rate are approximate and labelled so.
+1. **Hourly deletions outside the re-read window** are not noticed until a window covering them is re-sent (the 90-day backfill button does that).
+2. **Averages of averages**: daily heart-rate average is the mean of hourly averages and is labelled approximate.
+3. **Window-replace needs complete windows.** The app must send the whole window in one request for `hourly`. A trailing 3-day window is about 72 buckets per metric, far below the 2,000-item cap; a 90-day backfill is sent as 7-day windows.
 
 ## 6. Abuse and failure controls
 
 | Control | Value |
 |---|---|
-| Rate limit | 120 requests per hour per token; return 429 above that (HAE batches may send several requests per run) |
-| Max rows per request | 20,000 (reject larger with 413) |
+| Rate limit | 120 requests per hour per token; 429 above that (a 90-day backfill is about 13 windows × 4 metrics plus other streams) |
+| Max items per request | 2,000 (reject larger with 413) |
 | Token strength | 256-bit random, rejected if shorter at startup |
-| Logging | Counts and reason codes only; payload bodies are never logged except in the 14-day `raw_payload` |
-| Keep-alive | Hourly ingest keeps the free project active; a scheduled no-op query covers quiet periods |
+| Logging | Counts and reason codes only; payload bodies are not logged except in the 14-day `raw_payload` |
+| Keep-alive | Regular sync traffic keeps the free Supabase project active; a scheduled no-op query covers quiet periods |
 
 ## 7. Backfill (last 90 days)
 
-**Goal:** populate D1–D13 for the previous 90 days once, safely re-runnable.
+The app performs it; there is no export file and no separate tool.
 
-**Prerequisite:** HAE must have been granted "All Recorded Data" (iOS 27 offers a 30-day option). If only 30 days are granted, extend access in Settings → Health before exporting.
+**Prerequisite:** during the permission prompt choose **All Recorded Data and Future Data**. If the app's status screen shows its earliest visible sample is only about 30 days old, re-grant in Settings → Health → Data Access & Devices.
 
-**Approach (to be confirmed in spike S5):**
+**Procedure:**
 
-1. In HAE, use **Manual Export** for each stream, JSON, **Summarize on** with the same grouping as the matching automation, date range = last 90 days, saved as files to the phone, then copied to a laptop folder that is git-ignored (`backfill-input/`).
-2. A one-shot backfill tool reads each file, splits it into **7-day chunks** (so each request is small), and POSTs the chunks oldest to newest to the same ingest endpoint using the same token.
-3. Chunks are independent; if one fails it is retried alone.
-4. **Verification:** per metric, compare row counts and totals (steps, active energy) with HAE's own export summary; spot-check 5 random days against the Health app; confirm `v_sync_status` shows `first_sample_at` about 90 days ago.
-5. Re-running the whole backfill changes nothing (idempotent).
-
-If Manual Export cannot post to a REST endpoint directly for a custom range, the file route above is the primary path; if it cannot export 90 days of hourly data in one go, the tool accepts several files per stream.
-
-## 8. Health Auto Export settings checklist
-
-| Setting | Value | Why |
-|---|---|---|
-| Export format | JSON | structured |
-| Workout format | Version 2 | has `id`, `duration`, heart-rate summary |
-| Summarize Data | on for activity, daily and sleep; off for body and blood pressure | matches the table in [03 §5](03-architecture.md#5-health-auto-export-automation-set) |
-| Time grouping | hours (activity), days (daily) | bounds row counts |
-| Include route, heart-rate series | off | size and privacy |
-| Batch requests | on | small bodies |
-| Headers | `Authorization: Bearer <token>` | auth |
-| Background App Refresh | on for HAE | required for scheduled runs |
-| Low Power Mode | off during the day | iOS skips runs otherwise |
-| Request timeout | 30 s | above the function's expected time, below HAE's wait |
+1. Settings → "Backfill 90 days".
+2. For `hourly`, the app reads 90 days in 7-day windows, oldest first, one request per window per stream group.
+3. For anchored streams (workouts, sleep, quantity, blood pressure), the first run uses a predicate limited to the last 90 days (no anchor yet), reads in chunks of 2,000 items, and stores the resulting anchor; later runs continue from that anchor.
+4. Each request is independent and idempotent; a failed one is retried alone.
+5. **Verification:** compare totals (steps, active energy) for 5 random days with the Health app, compare workout counts, and confirm `v_sync_status` shows `first_sample_at` about 90 days back.
+6. Re-running backfill changes nothing.

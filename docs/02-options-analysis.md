@@ -55,9 +55,9 @@ A third-party app that reads HealthKit on the phone and POSTs JSON to a URL you 
 | Privacy | Fully first-party | Data goes device → your endpoint only; vendor states it does not collect or share data and has no third-party SDKs |
 | Risk if abandoned | None | Medium; mitigated by the adapter boundary |
 
-### Recommendation
+### Decision
 
-**Option B.** Keep the ingest contract source-agnostic (one adapter normalises HAE v2 JSON into canonical rows), so a future Swift app, or a different exporter, can post through its own adapter without touching the schema or the MCP layer. Revisit A only if spike S4 shows unacceptable gaps in HAE's background runs.
+**Option A: your own iOS app** (owner decision, 2026-12-07). You ruled out third-party apps for health data, you have a Mac, and you accepted a free Apple account with a weekly rebuild. Option B stays in this document as the evaluated alternative and the fallback if the app cannot be maintained. The ingest contract is defined by this project (`kaya.v1`, [05 §2](05-ingestion-design.md#2-payload-format-kayav1)), so a different sender could still post to it. Consequences and the freshness gate are in [ADR-001](10-decision-log.md#adr-001--ingest-path-custom-ios-app), [ADR-011](10-decision-log.md#adr-011--signing-free-account-with-weekly-rebuild) and [08 · S1](08-feasibility-and-risks.md#spikes).
 
 ### Other off-the-shelf exporters (checked 2026-12-07, shallow)
 
@@ -71,7 +71,7 @@ I compared option B mainly against building an app (A). These alternatives surfa
 | HealthSave (Pro tier) | Sync to your own server or API; pairs with an open-source "Health Data Hub" (TimescaleDB and Grafana) | Built around its own backend assumptions |
 | Health Bridge, HealthMirror | Sync to a private database or to iCloud files | Little detail; HealthMirror's own MCP is local (stdio), which does not meet the remote-connector constraint |
 
-**Why HAE is still the default:** its JSON format is published in a vendor wiki (including workouts v2 and per-night sleep), independent open-source receivers exist, and all Premium features can be tried free for seven days before paying. The adapter boundary keeps this choice reversible. If S4 shows poor reliability, the next candidate to trial is HealthPost, then option A.
+**Why HAE was the earlier default (now superseded by option A):** its JSON format is published in a vendor wiki (including workouts v2 and per-night sleep), independent open-source receivers exist, and all Premium features can be tried free for seven days before paying. The adapter boundary keeps this choice reversible. If S4 shows poor reliability, the next candidate to trial is HealthPost, then option A.
 
 ## 2. Reading side
 
@@ -119,11 +119,10 @@ A small server exposing a handful of typed tools that run fixed, parameterised q
 
 | Item | Cost | Notes |
 |---|---|---|
-| Health Auto Export Premium | USD 6.99/year or 24.99 lifetime (US prices) | Confirm in your App Store region |
 | Supabase Free | USD 0 | 500 MB DB, 5 GB egress, 500k function invocations/month, 2 active projects; **pauses after 1 week of inactivity**, which hourly ingest prevents |
 | Vercel Hobby | USD 0 | Personal, non-commercial use only; two projects; overrun pauses the feature for about 30 days instead of billing |
 | Claude plan | existing (Pro) | Custom connectors are available on Free (limited to one), Pro, Max, Team and Enterprise |
 | GitHub public repo and Actions | USD 0 | |
-| Apple Developer Program | USD 0 | Not needed for option B |
+| Apple Developer Program | USD 0 | Free Apple account with a weekly rebuild. USD 99 per year is the upgrade if background delivery needs it or the rebuild chore fails ([ADR-011](10-decision-log.md#adr-011--signing-free-account-with-weekly-rebuild)) |
 
 Capacity: under about 7 MB of growth per year at the chosen grain plus a constant raw-payload buffer, so the 500 MB cap is not a constraint for decades ([04](04-data-model.md#7-sizing)). Vercel usage: roughly 100 function invocations a day, far below Hobby's monthly allowances.

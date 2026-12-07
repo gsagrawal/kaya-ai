@@ -14,8 +14,8 @@ A personal, near-zero-cost pipeline that moves Apple Health / Apple Watch data i
 ```mermaid
 flowchart LR
   W[Apple Watch] --> H[(HealthKit on iPhone)]
-  H --> HAE["Health Auto Export<br/>REST API automations"]
-  HAE -- "HTTPS POST + bearer token" --> ING["Ingest service<br/>Python on Vercel"]
+  H --> APP["Kaya iOS app<br/>read-only, no third-party code"]
+  APP -- "HTTPS POST + bearer token" --> ING["Ingest service<br/>Python on Vercel"]
   ING -- "validated, idempotent upsert" --> DB[("Postgres<br/>private schema, RLS on")]
   DB -- "SELECT on views only" --> MCP["Read-only MCP server<br/>FastMCP on Vercel, stateless"]
   C["Claude web / mobile<br/>custom connector"] -- "HTTPS + bearer header" --> MCP
@@ -27,9 +27,9 @@ Ask Claude things like "how did my resting heart rate and sleep trend over the l
 
 | Concern | Decision | Why (details in [decision log](docs/10-decision-log.md)) |
 |---|---|---|
-| iPhone to cloud | **Health Auto Export (HAE) Premium**, REST API automations | No Mac, Xcode or $99 Apple account; no 7-day re-signing. Costs about USD 7/year or 25 once. |
-| Database | **Supabase Postgres, free tier**, private schema, RLS enabled | Free, managed, SQL. Pausing after a week idle is a known risk, mitigated by hourly ingest. |
-| Ingest | **Python (FastAPI) service on Vercel Hobby**, bearer token, validate, upsert on natural keys | Idempotent by construction; replayable for the 90-day backfill. |
+| iPhone to cloud | **Your own iOS app** reading HealthKit directly, installed from your Mac with a free Apple account (rebuild every 6 days) | No third party ever sees the data; sample IDs give exact de-duplication and deletions. Whether background sync works under free signing is the first spike ([ADR-011](docs/10-decision-log.md#adr-011--signing-free-account-with-weekly-rebuild)). |
+| Database | **Supabase Postgres, free tier**, private schema, RLS enabled | Free, managed, SQL. Pausing after a week idle is a known risk, mitigated by regular syncs. |
+| Ingest | **Python (FastAPI) service on Vercel Hobby**, bearer token, validate, upsert on natural keys | Idempotent by construction; the app's in-app backfill replays 90 days. |
 | Reading | **Purpose-built read-only MCP server (FastMCP, Python)** with 8 narrow tools. Not Supabase's own MCP. | No arbitrary SQL, no free-text in responses, minimal blast radius. |
 | Hosting | **Vercel Hobby** (free, personal use): two projects from one repo, one for ingest and one for MCP. Cloud Run is the fallback | Python-native, scales to zero without a minute-long wake-up, and a Hobby overrun pauses the feature rather than billing you. See [ADR-005](docs/10-decision-log.md#adr-005--mcp-and-ingest-hosting). |
 | MCP auth | **Static bearer token** via the connector's API-key sign-in (`Authorization: Bearer`); OAuth as fallback | Simple and reliable; verified in spike S3 before build. |
@@ -43,15 +43,16 @@ Alternatives that were evaluated and rejected, with reasons, are in [docs/02](do
 |---|---|---|
 | 00 | [Open questions](docs/00-open-questions.md) | Clarifying questions, each with the default I will assume |
 | 01 | [Requirements](docs/01-requirements.md) | Scope, data inventory, functional and non-functional requirements |
-| 02 | [Options analysis](docs/02-options-analysis.md) | Option A (custom iOS app) vs B (HAE); MCP read-side alternatives |
-| 03 | [Architecture](docs/03-architecture.md) | Components, data flows, trust boundaries, HAE automation config |
+| 02 | [Options analysis](docs/02-options-analysis.md) | Option A (custom iOS app, chosen) vs B (HAE, rejected as third-party); MCP read-side alternatives |
+| 03 | [Architecture](docs/03-architecture.md) | Components, data flows, trust boundaries, failure modes |
 | 04 | [Data model](docs/04-data-model.md) | Schema, keys, units, derivations, roles, RLS, sizing |
-| 05 | [Ingestion design](docs/05-ingestion-design.md) | Endpoint contract, validation, idempotency, backfill, failure modes |
+| 05 | [Ingestion design](docs/05-ingestion-design.md) | Endpoint contract, `kaya.v1` payload, validation, idempotency, backfill |
 | 06 | [MCP server design](docs/06-mcp-design.md) | Tools, response conventions, injection defences, connector setup |
 | 07 | [Security and privacy](docs/07-security-and-privacy.md) | Threat model, controls, secrets, public-repo hygiene |
 | 08 | [Feasibility and risks](docs/08-feasibility-and-risks.md) | Verified facts, unknowns, risk register, spikes |
 | 09 | [Implementation plan](docs/09-implementation-plan.md) | Phases, exit criteria, test strategy, target repo layout |
 | 10 | [Decision log](docs/10-decision-log.md) | Architecture decisions and their status |
+| 11 | [iOS app design](docs/11-ios-app-design.md) | Permissions, sync streams and engine, background strategy, signing, testing |
 
 ## Non-goals
 
@@ -59,7 +60,7 @@ Multi-user support, a web dashboard, write access from Claude, medical interpret
 
 ## Cost
 
-Recurring: HAE Premium (USD 6.99/year or 24.99 lifetime, US App Store prices; confirm local price). Everything else runs on free tiers. Detail and free-tier limits are in [docs/02](docs/02-options-analysis.md#3-cost-summary).
+USD 0 recurring: free Apple account, Supabase Free, Vercel Hobby, GitHub. The USD 99 per year Apple Developer Program is only an optional upgrade. Detail and free-tier limits are in [docs/02](docs/02-options-analysis.md#3-cost-summary).
 
 ## License
 
