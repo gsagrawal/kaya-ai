@@ -155,4 +155,4 @@ Format: context, decision, alternatives, consequences. Status is one of **Accept
 
 **Alternatives.** Granting `mcp_reader` schema `USAGE` and relying on views by convention (rejected: the "only through views" guarantee would be gone); non-invoker views (rejected: 04 requires `security_invoker`); a hard-coded audit grant (impossible without `USAGE`).
 
-**Consequences.** The ingest and MCP agents call `api.log_call` rather than inserting into `mcp_audit`, and omit `local_date` on insert. Tests in `supabase/tests/` pin every point above.
+**Consequences.** The MCP agent calls `api.log_call` rather than inserting into `mcp_audit` (the ingest role has no access to `api`), and the ingest agent omits `local_date` on insert. Tests in `supabase/tests/` pin every point above.

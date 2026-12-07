@@ -1,6 +1,9 @@
 -- Tiny assertion helpers, loaded at the top of each test file. Everything here lives inside the
 -- test's own transaction and is rolled back with it.
 
+-- Fixtures use explicit offsets; never let the server's TimeZone setting change how literals parse.
+set local time zone 'UTC';
+
 create schema tests;
 grant usage on schema tests to public;
 

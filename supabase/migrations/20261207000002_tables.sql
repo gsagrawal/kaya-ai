@@ -43,7 +43,7 @@ create table health.metric_hourly (
   primary key (metric, bucket_start),
   -- the bucket starts on an hour boundary in its own offset
   constraint bucket_on_local_hour
-    check ((extract(epoch from bucket_start)::bigint + tz_offset_min * 60) % 3600 = 0),
+    check ((extract(epoch from bucket_start) + tz_offset_min * 60) % 3600 = 0),
   -- cumulative metrics carry qty only, heart rate carries min/avg/max only
   constraint value_shape check (
     case metric

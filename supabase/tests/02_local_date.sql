@@ -43,6 +43,12 @@ select tests.eq('workout date follows its start', (select local_date from health
 select tests.raises('local_date is not writable',
   $$insert into health.metric_hourly (metric, bucket_start, tz_offset_min, qty, local_date, ingest_batch_id)
     values ('steps', '2025-04-01 00:00+00', 0, 1, '2020-01-01', current_setting('t.batch')::uuid)$$, '428C9');
+select tests.raises('bucket a fraction of a second off the hour is rejected',
+  $$insert into health.metric_hourly (metric, bucket_start, tz_offset_min, qty, ingest_batch_id)
+    values ('steps', '2025-03-05 00:00:00.1+00', 0, 1, current_setting('t.batch')::uuid)$$, '23514');
+select tests.raises('bucket 0.5 s before the next hour is rejected',
+  $$insert into health.metric_hourly (metric, bucket_start, tz_offset_min, qty, ingest_batch_id)
+    values ('steps', '2025-03-05 00:59:59.5+00', 0, 1, current_setting('t.batch')::uuid)$$, '23514');
 select tests.raises('bucket off the local hour is rejected',
   $$insert into health.metric_hourly (metric, bucket_start, tz_offset_min, qty, ingest_batch_id)
     values ('steps', '2025-03-01 18:00+00', 330, 1, current_setting('t.batch')::uuid)$$, '23514');

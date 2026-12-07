@@ -18,6 +18,16 @@ begin
 end
 $$;
 
+-- The purge cron job runs `set role purge_job`. From Postgres 16 a role created by a non-superuser
+-- (as on Supabase) gets no SET option on its own roles, so grant it. Earlier versions grant it implicitly.
+do $$
+begin
+  if current_setting('server_version_num')::int >= 160000 then
+    grant purge_job to current_user with set true, inherit false;
+  end if;
+end
+$$;
+
 grant usage on schema health to ingest_writer, purge_job;
 grant usage on schema api to mcp_reader;
 
