@@ -14,4 +14,7 @@ uv run uvicorn apps.ingest.index:app --reload
 supabase/tests/standalone.sh uv run pytest
 ```
 
+The entrypoint imports `../../src`, so the Vercel project must include source files outside its root
+directory (the default). `requirements.txt` is pinned from `uv.lock`.
+
 Nothing here is deployed yet; hosting spikes S2 and S7 come first.

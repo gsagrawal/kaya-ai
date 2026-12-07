@@ -1,3 +1,42 @@
-# Runtime dependencies for the Vercel build; keep in step with pyproject.toml.
-fastapi>=0.115
-psycopg[binary]>=3.2
+# Pinned runtime set for the Vercel build, generated from uv.lock. Regenerate with:
+#   uv export --no-dev --no-hashes --no-emit-project -o apps/ingest/requirements.txt
+annotated-doc==0.0.7
+    # via fastapi
+annotated-types==0.8.0
+    # via pydantic
+anyio==4.16.0
+    # via
+    #   fastapi
+    #   starlette
+fastapi==0.165.2
+    # via kaya
+idna==3.21
+    # via anyio
+opentelemetry-api==1.46.1
+    # via fastapi
+psycopg==3.3.9
+    # via kaya
+psycopg-binary==3.3.9 ; implementation_name != 'pypy'
+    # via psycopg
+pydantic==2.14.4
+    # via fastapi
+pydantic-core==2.50.5
+    # via pydantic
+starlette==1.10.0
+    # via fastapi
+typing-extensions==4.16.0
+    # via
+    #   anyio
+    #   fastapi
+    #   opentelemetry-api
+    #   psycopg
+    #   pydantic
+    #   pydantic-core
+    #   starlette
+    #   typing-inspection
+typing-inspection==0.4.5
+    # via
+    #   fastapi
+    #   pydantic
+tzdata==2026.6 ; sys_platform == 'win32'
+    # via psycopg

@@ -79,6 +79,12 @@ def bad_envelopes(fixture):
         "not json": b"{nope",
         "NaN constant": b'{"schema": NaN}',
         "not an object": b"[]",
+        "number beyond float range": b'{"schema": "kaya.v1", "items": [{"qty": 1e999}]}',
+        "NUL character": b'{"schema": "kaya.v1", "stream": "sleep", "items": [{"x": "a\\u0000b"}]}',
+        "nested too deep": b"[" * 200_000,
+        "window from at the edge of the calendar": fixture("hourly")
+        | {"window": {"from": "0001-01-01T00:00:00+05:00", "to": "2025-03-01T11:00:00+05:30"}},
+        "sent_at at the edge of the calendar": fixture("workouts") | {"sent_at": "9999-12-31T23:59:59-05:00"},
         "unknown schema": unknown_schema,
         "extra field": fixture("workouts") | {"note": "hello"},
         "unknown stream": fixture("workouts") | {"stream": "mood"},

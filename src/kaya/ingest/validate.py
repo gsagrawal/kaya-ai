@@ -179,7 +179,7 @@ def _workout(item: dict, now: datetime) -> Upsert:
         "avg_hr": None if item.get("avg_hr") is None else _rounded_hr(item["avg_hr"]),
         "min_hr": None if item.get("min_hr") is None else _rounded_hr(item["min_hr"]),
         "max_hr": None if item.get("max_hr") is None else _rounded_hr(item["max_hr"]),
-        "intensity_met": optional("met", 0, math.inf),
+        "intensity_met": optional("met", 0, 100),
         "is_indoor": is_indoor,
     })  # fmt: skip
 
@@ -210,12 +210,14 @@ def _quantity(item: dict, now: datetime) -> Upsert:
 def _blood_pressure(item: dict, now: datetime) -> Upsert:
     _check_keys(item, {"uuid", "start", "systolic", "diastolic"})
     start = parse_plausible(item["start"], now)
-    systolic, diastolic = _number(item["systolic"], 50, 260), _number(item["diastolic"], 30, 160)
+    # Compare what will be stored: 100.4 over 99.6 both round to 100 and would break the table's check.
+    systolic = round(_number(item["systolic"], 50, 260))
+    diastolic = round(_number(item["diastolic"], 30, 160))
     if diastolic >= systolic:
         raise Reject("out_of_range")
     return Upsert({
         "uuid": _uuid(item["uuid"]), "measured_at": start.utc, "tz_offset_min": start.offset_min,
-        "systolic": round(systolic), "diastolic": round(diastolic),
+        "systolic": systolic, "diastolic": diastolic,
     })  # fmt: skip
 
 

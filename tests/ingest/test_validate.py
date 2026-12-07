@@ -95,6 +95,21 @@ def test_hourly_boundary_is_in_the_samples_own_offset():
     assert validate_item("hourly", hourly(start="2025-03-01T08:00:00+05:30"), NOW, WINDOW)
 
 
+def test_timestamps_at_the_edge_of_the_calendar_are_bad_dates_not_crashes():
+    item = {"uuid": U, "metric": "weight", "start": "0001-01-01T00:00:00+05:00", "value": 70}
+    assert reason("quantity", item) == "bad_date"
+
+
+def test_metabolic_equivalent_has_an_upper_bound():
+    item = {"uuid": U, "activity_type": 37, "start": START, "end": START, "duration_s": 60, "met": 1e300}
+    assert reason("workouts", item) == "out_of_range"
+
+
+def test_blood_pressure_is_compared_after_rounding():
+    item = {"uuid": U, "start": START, "systolic": 100.4, "diastolic": 99.6}  # both store as 100
+    assert reason("blood_pressure", item) == "out_of_range"
+
+
 def test_blood_pressure_needs_diastolic_below_systolic():
     item = {"uuid": U, "start": START, "systolic": 100, "diastolic": 100}
     assert reason("blood_pressure", item) == "out_of_range"
