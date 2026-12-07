@@ -59,6 +59,20 @@ A third-party app that reads HealthKit on the phone and POSTs JSON to a URL you 
 
 **Option B.** Keep the ingest contract source-agnostic (one adapter normalises HAE v2 JSON into canonical rows), so a future Swift app, or a different exporter, can post through its own adapter without touching the schema or the MCP layer. Revisit A only if spike S4 shows unacceptable gaps in HAE's background runs.
 
+### Other off-the-shelf exporters (checked 2026-12-07, shallow)
+
+I compared option B mainly against building an app (A). These alternatives surfaced in a later search and were **not** tested; none has been verified for reliability.
+
+| Alternative | What it claims | Why it is not the default |
+|---|---|---|
+| iOS Shortcuts ("Find Health Samples" plus "Get Contents of URL") | Free, no third-party app | Forum reports say Health actions do not run reliably inside unattended personal automations, and sensitive-data actions may ask for approval; unsuitable for an unattended pipeline (🟡 secondary reports) |
+| HealthPost (App Store price listed as USD 0.99) | Posts to your own HTTPS webhooks; multi-destination, retries, logs; HealthKit background delivery or periodic sync | New and unproven; payload format not seen; worth a trial if HAE fails spike S4 |
+| Health Webhook (listed at USD 14.99) | Real-time POST to any URL | Dearer; payload format unknown |
+| HealthSave (Pro tier) | Sync to your own server or API; pairs with an open-source "Health Data Hub" (TimescaleDB and Grafana) | Built around its own backend assumptions |
+| Health Bridge, HealthMirror | Sync to a private database or to iCloud files | Little detail; HealthMirror's own MCP is local (stdio), which does not meet the remote-connector constraint |
+
+**Why HAE is still the default:** its JSON format is published in a vendor wiki (including workouts v2 and per-night sleep), independent open-source receivers exist, and all Premium features can be tried free for seven days before paying. The adapter boundary keeps this choice reversible. If S4 shows poor reliability, the next candidate to trial is HealthPost, then option A.
+
 ## 2. Reading side
 
 ### C1: Supabase's official MCP server (`read_only=true`, `project_ref=…`)

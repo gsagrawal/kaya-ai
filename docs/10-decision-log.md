@@ -10,7 +10,7 @@ Format: context, decision, alternatives, consequences. Status is one of **Accept
 
 **Decision.** Use Health Auto Export Premium with REST API automations posting to our ingest endpoint.
 
-**Alternatives.** (A) custom Swift app, rejected for cost, signing expiry and maintenance; manual XML export, rejected as not automatic; other exporters, not evaluated in depth.
+**Alternatives.** (A) custom Swift app, rejected for cost, signing expiry and maintenance; manual XML export, rejected as not automatic; other exporters (Shortcuts, HealthPost, Health Webhook, HealthSave and similar), listed in [02](02-options-analysis.md#other-off-the-shelf-exporters-checked-2026-12-07-shallow) but not tested; HAE is chosen for its published payload format, community tooling and a free 7-day trial.
 
 **Consequences.** No per-sample ids for metrics, so hourly natural keys are used. Scheduling is best-effort, so freshness is surfaced and windows overlap. The ingest adapter isolates the dependency.
 
