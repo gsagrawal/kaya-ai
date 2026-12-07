@@ -52,6 +52,7 @@ Alternatives that were evaluated and rejected, with reasons, are in [docs/02](do
 | 08 | [Feasibility and risks](docs/08-feasibility-and-risks.md) | Verified facts, unknowns, risk register, spikes |
 | 09 | [Implementation plan](docs/09-implementation-plan.md) | Phases, exit criteria, test strategy, target repo layout |
 | 10 | [Decision log](docs/10-decision-log.md) | Architecture decisions and their status |
+| 12 | [Agent prompts](docs/12-agent-prompts.md) | One prompt per implementation task |
 | 11 | [iOS app design](docs/11-ios-app-design.md) | Permissions, sync streams and engine, background strategy, signing, testing |
 
 ## Non-goals
