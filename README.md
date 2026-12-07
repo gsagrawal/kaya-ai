@@ -1,0 +1,65 @@
+# kaya-ai
+
+*Kaya* is Hindi for "body".
+
+A personal, near-zero-cost pipeline that moves Apple Health / Apple Watch data into a Postgres database you control, and exposes it to Claude through a **read-only remote MCP server** (usable from claude.ai web and the Claude mobile app).
+
+> **Status: design phase. This repository contains documentation only; there is no code yet.**
+> Implementation starts after the design is reviewed and the feasibility spikes in [docs/08](docs/08-feasibility-and-risks.md) are run.
+
+> **Privacy note.** This is a public repository for a private dataset. It must never contain health data, tokens, project URLs with secrets, or real payload samples. See [docs/07](docs/07-security-and-privacy.md#5-public-repository-hygiene).
+
+## What it does
+
+```mermaid
+flowchart LR
+  W[Apple Watch] --> H[(HealthKit on iPhone)]
+  H --> HAE["Health Auto Export<br/>REST API automations"]
+  HAE -- "HTTPS POST + bearer token" --> ING["Ingest endpoint<br/>Supabase Edge Function"]
+  ING -- "validated, idempotent upsert" --> DB[("Postgres<br/>private schema, RLS on")]
+  DB -- "SELECT on views only" --> MCP["Read-only MCP server<br/>remote HTTPS, stateless"]
+  C["Claude web / mobile<br/>custom connector"] -- "HTTPS + bearer header" --> MCP
+```
+
+Ask Claude things like "how did my resting heart rate and sleep trend over the last 6 weeks?", "compare this month's runs with last month's", or "is my data fresh?", and it answers from your own database.
+
+## Recommended design in one table
+
+| Concern | Decision | Why (details in [decision log](docs/10-decision-log.md)) |
+|---|---|---|
+| iPhone to cloud | **Health Auto Export (HAE) Premium**, REST API automations | No Mac, Xcode or $99 Apple account; no 7-day re-signing. Costs about USD 7/year or 25 once. |
+| Database | **Supabase Postgres, free tier**, private schema, RLS enabled | Free, managed, SQL. Pausing after a week idle is a known risk, mitigated by hourly ingest. |
+| Ingest | **Supabase Edge Function**, bearer token, validate, upsert on natural keys | Idempotent by construction; replayable for the 90-day backfill. |
+| Reading | **Purpose-built read-only MCP server** with 8 narrow tools. Not Supabase's own MCP. | No arbitrary SQL, no free-text in responses, minimal blast radius. |
+| MCP auth | **Static bearer token** via the connector's request headers; OAuth as fallback | Simple and reliable; verified in spike S3 before build. |
+| Granularity | Hourly for continuous metrics, event-level for sparse ones, per-night sleep | Fits the 500 MB free tier for many years. |
+
+Alternatives that were evaluated and rejected, with reasons, are in [docs/02](docs/02-options-analysis.md).
+
+## Documentation
+
+| # | Document | Purpose |
+|---|---|---|
+| 00 | [Open questions](docs/00-open-questions.md) | Clarifying questions, each with the default I will assume |
+| 01 | [Requirements](docs/01-requirements.md) | Scope, data inventory, functional and non-functional requirements |
+| 02 | [Options analysis](docs/02-options-analysis.md) | Option A (custom iOS app) vs B (HAE); MCP read-side alternatives |
+| 03 | [Architecture](docs/03-architecture.md) | Components, data flows, trust boundaries, HAE automation config |
+| 04 | [Data model](docs/04-data-model.md) | Schema, keys, units, derivations, roles, RLS, sizing |
+| 05 | [Ingestion design](docs/05-ingestion-design.md) | Endpoint contract, validation, idempotency, backfill, failure modes |
+| 06 | [MCP server design](docs/06-mcp-design.md) | Tools, response conventions, injection defences, connector setup |
+| 07 | [Security and privacy](docs/07-security-and-privacy.md) | Threat model, controls, secrets, public-repo hygiene |
+| 08 | [Feasibility and risks](docs/08-feasibility-and-risks.md) | Verified facts, unknowns, risk register, spikes |
+| 09 | [Implementation plan](docs/09-implementation-plan.md) | Phases, exit criteria, test strategy, target repo layout |
+| 10 | [Decision log](docs/10-decision-log.md) | Architecture decisions and their status |
+
+## Non-goals
+
+Multi-user support, a web dashboard, write access from Claude, medical interpretation, GPS routes, ECG, menstrual-cycle or mental-health data, and any paid infrastructure.
+
+## Cost
+
+Recurring: HAE Premium (USD 6.99/year or 24.99 lifetime, US App Store prices; confirm local price). Everything else runs on free tiers. Detail and free-tier limits are in [docs/02](docs/02-options-analysis.md#3-cost-summary).
+
+## License
+
+Not yet chosen. See [open question Q13](docs/00-open-questions.md).

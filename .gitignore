@@ -1,0 +1,31 @@
+# Secrets and local config
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+supabase/.temp/
+supabase/.branches/
+
+# Health data must never be committed (public repo)
+*.hae
+*.healthexport
+export.xml
+export_cda.xml
+apple_health_export/
+health-auto-export-*.json
+health-auto-export-*.csv
+exports/
+backfill-input/
+*.gpx
+
+# Local tooling
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+.idea/
+.vscode/
+coverage/
+dist/
