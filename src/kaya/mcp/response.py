@@ -34,6 +34,7 @@ class Result:
     extra: dict = field(default_factory=dict)  # other top-level fields, e.g. an average or a comparison
     notes: set[str] = field(default_factory=set)
     truncated: bool = False  # the query hit a row cap
+    keep_newest: bool = False  # rows ascend by date: when trimming for size, drop the oldest, not the newest
 
 
 def _dump(value: object) -> str:
@@ -55,13 +56,15 @@ def render(result: Result, fmt: Formatter, now: datetime, data_through: datetime
     budget -= len(_dump(sorted(result.notes))) + 120  # fixed _meta keys and the list's own punctuation
     kept: list[dict] = []
     truncated = result.truncated
-    for row in result.rows:
+    for row in reversed(result.rows) if result.keep_newest else result.rows:
         budget -= len(_dump(row)) + 1
         if budget < 0:
             truncated = True
             break
         kept.append(row)
 
+    if result.keep_newest:
+        kept.reverse()
     notes = result.notes | ({"truncated_narrow_the_range"} if truncated else set())
     dates = [row["date"] for row in kept if "date" in row]
     if truncated and dates:  # say which dates the returned rows actually cover

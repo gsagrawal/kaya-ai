@@ -126,7 +126,7 @@ async def daily_summary(rd: Reader, fmt: Formatter, rng: DateRange) -> Result:
         notes.add("daily_hr_avg_is_approximate")
     if any(r["total_kcal"] is None and r["active_kcal"] is not None for r in rows):
         notes.add("energy_total_null_low_coverage")
-    return Result("days", days, rng, notes=notes)
+    return Result("days", days, rng, notes=notes, keep_newest=True)
 
 
 # 3, 4 ------------------------------------------------------------------------------------------
@@ -196,7 +196,7 @@ async def sleep(rd: Reader, fmt: Formatter, rng: DateRange) -> Result:
         }
         for r in rows
     ]
-    return Result("nights", nights, rng)
+    return Result("nights", nights, rng, keep_newest=True)
 
 
 # 6 ---------------------------------------------------------------------------------------------
@@ -219,7 +219,7 @@ async def body_measurements(rd: Reader, fmt: Formatter, rng: DateRange, kinds: l
         }
         for r in rows[:BODY_ROW_CAP]
     ]
-    return Result("measurements", measurements, rng, truncated=len(rows) > BODY_ROW_CAP)
+    return Result("measurements", measurements, rng, truncated=len(rows) > BODY_ROW_CAP, keep_newest=True)
 
 
 # 7 ---------------------------------------------------------------------------------------------
@@ -251,7 +251,7 @@ async def blood_pressure(rd: Reader, fmt: Formatter, rng: DateRange) -> Result:
         "average_systolic_mmhg": num(summary["systolic"]),
         "average_diastolic_mmhg": num(summary["diastolic"]),
     }
-    return Result("readings", rows, rng, extra=extra, truncated=len(readings) > BP_ROW_CAP)
+    return Result("readings", rows, rng, extra=extra, truncated=len(readings) > BP_ROW_CAP, keep_newest=True)
 
 
 # 8 ---------------------------------------------------------------------------------------------
@@ -304,4 +304,4 @@ async def metric_trend(
             "previous": prev_stats,
             "avg_change_pct": change,
         }
-    return Result("buckets", rows, rng, extra=extra, notes=notes)
+    return Result("buckets", rows, rng, extra=extra, notes=notes, keep_newest=True)

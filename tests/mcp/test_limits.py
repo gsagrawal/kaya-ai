@@ -73,6 +73,34 @@ def test_many_rows_are_cut_to_the_response_size_and_flagged(rpc, db):
     assert body["_meta"]["rows"] == len(body["measurements"]) < 200
 
 
+def test_a_long_daily_summary_keeps_the_newest_days(rpc, db):
+    db.execute(
+        "insert into health.metric_hourly (metric, bucket_start, tz_offset_min, qty, ingest_batch_id) "
+        "select 'steps', '2025-01-01 00:00+05:30'::timestamptz + make_interval(days => d), 330, 1000, "
+        "(select id from health.ingest_batch limit 1) from generate_series(0, 91) d"
+    )
+    body = rpc.ok("get_daily_summary", start_date="2025-01-01", end_date="2025-04-02")
+    days = [d["date"] for d in body["days"]]
+    assert body["_meta"]["truncated"] is True and len(days) < 92
+    assert days[-1] == "2025-04-02" and days == sorted(days)  # the recent end survives, in date order
+    assert body["_meta"]["range"] == [days[0], days[-1]]
+
+
+def test_dates_at_the_edge_of_the_calendar_are_invalid_arguments(rpc):
+    for arguments in ({"end_date": "0001-01-03"}, {"start_date": "0001-01-01", "end_date": "0001-01-02"}):
+        body, is_error = rpc.call("get_metric_trend", metric="steps", compare_to_previous=True, **arguments)
+        assert is_error and body["error"] == "invalid_argument", arguments
+
+
+def test_a_database_error_in_the_rate_limit_check_is_a_typed_error(rpc, monkeypatch):
+    async def broken(conn):
+        raise RuntimeError("function api.calls_in_last_minute() does not exist")
+
+    monkeypatch.setattr(server, "_calls_in_last_minute", broken)
+    body, is_error = rpc.call("get_sleep", **SEED_RANGE)
+    assert is_error and body["error"] == "internal" and "function" not in str(body)
+
+
 def test_row_caps_flag_truncation_even_when_the_rows_fit(rpc, db):
     db.execute(
         "insert into health.blood_pressure_reading "

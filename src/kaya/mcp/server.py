@@ -5,6 +5,7 @@ Every call goes through `KayaServer.call_tool`, which is where the cross-cutting
 row per call (docs/06-mcp-design.md).
 """
 
+import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -37,6 +38,7 @@ from kaya.mcp.settings import Settings
 
 RATE_LIMIT_PER_MINUTE = 60
 STATEMENT_TIMEOUT_MS = 5_000
+CALL_TIMEOUT_S = 10  # a call may run several statements, so the whole call is bounded too
 MAX_REQUEST_BYTES = 16_384  # arguments are a few dozen bytes; anything larger is not a legitimate call
 
 log = logging.getLogger("kaya.mcp")
@@ -135,10 +137,15 @@ class KayaServer(FastMCP):
             failure: ToolFailure | None = None
             content = None
             try:
-                if await _calls_in_last_minute(conn) >= RATE_LIMIT_PER_MINUTE:
+                try:
+                    limited = await _calls_in_last_minute(conn) >= RATE_LIMIT_PER_MINUTE
+                except Exception as exc:  # never let database text reach the caller
+                    log.error("rate limit check failed error=%s", type(exc).__name__)
+                    raise ToolError(ToolFailure("internal").to_json()) from None
+                if limited:
                     raise ToolError(ToolFailure("rate_limited").to_json())  # cheap, so not audited
                 try:
-                    async with conn.transaction():
+                    async with asyncio.timeout(CALL_TIMEOUT_S), conn.transaction():
                         await conn.execute(
                             "select set_config('statement_timeout', %s, true)", (str(STATEMENT_TIMEOUT_MS),)
                         )
