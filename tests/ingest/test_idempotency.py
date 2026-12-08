@@ -315,3 +315,18 @@ def test_the_120th_batch_is_still_accepted(client, db, fixture):
         "select gen_random_uuid(), 'hourly', 'ok' from generate_series(1, 119)"
     )
     assert send(client, fixture("workouts"))["upserted"] == 3
+
+
+def test_a_second_batch_waits_while_another_is_being_admitted(writer_url):
+    """The advisory lock makes the rate-limit count and window-replace see every earlier batch."""
+    import psycopg
+
+    with (
+        psycopg.connect(writer_url) as first,
+        psycopg.connect(writer_url) as second,
+        first.transaction(),
+    ):
+        store.start_transaction(first)
+        with pytest.raises(psycopg.errors.QueryCanceled), second.transaction():
+            second.execute("select set_config('statement_timeout', '200', true)")
+            second.execute("select pg_advisory_xact_lock(%s)", (store.INGEST_LOCK_KEY,))

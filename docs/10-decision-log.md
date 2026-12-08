@@ -172,6 +172,8 @@ Format: context, decision, alternatives, consequences. Status is one of **Accept
 5. **Envelope is parsed before the rate limit and replay check**, not after, so a malformed request costs no database round trip. It still gets 429 or 400 by the same rules otherwise.
 6. **Counts in the response**: `deleted` includes hours removed by window-replace. `app_version` must be a short token (`[0-9A-Za-z.+-]`, up to 32 characters), because it is the one stored string that is not an enum.
 7. **Tests** run against a disposable Postgres only: `supabase/tests/standalone.sh uv run pytest` (the script now accepts a command), or `KAYA_DB_IS_DISPOSABLE=1` against a local stack.
+8. **One batch is admitted at a time.** Every ingest transaction takes a transaction-scoped advisory lock first. Under READ COMMITTED, concurrent batches could otherwise both pass the rate-limit count (so 120 would not be a hard limit) or both replace the same hourly window without seeing each other's rows, leaving the union of two payloads. A single user sends a few batches an hour, so serialising costs nothing; a waiting batch is bounded by the statement timeout and the app retries.
+9. **Decoded text is checked, not raw bytes.** Strings and object keys containing NUL or a lone surrogate are a 400, since jsonb cannot store them and a 500 would make the app retry forever. Valid surrogate pairs (emoji) pass.
 
 **Alternatives.** An in-memory rate limiter (useless across serverless instances); window-replace limited to the metrics present in the payload (cannot propagate the deletion of every hour of a metric).
 

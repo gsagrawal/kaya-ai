@@ -24,12 +24,22 @@ TABLES = {
 }
 
 STATEMENT_TIMEOUT_MS = 8_000
+INGEST_LOCK_KEY = 0x4B617961_0001  # arbitrary constant: "Kaya" + 1, shared by every ingest transaction
 RATE_LIMIT_PER_HOUR = 120
 
 
 def start_transaction(conn: psycopg.Connection) -> None:
-    """Bound every statement of this transaction. SET LOCAL is pooler-safe, unlike session settings."""
+    """Bound every statement of this transaction, then admit one batch at a time.
+
+    SET LOCAL is pooler-safe, unlike session settings. The advisory lock is transaction-scoped and
+    taken before anything is read, so the rate-limit count and window-replace each see every batch that
+    committed before them. Under READ COMMITTED, two concurrent batches could otherwise both pass the
+    count at 119, or both replace the same hourly window without seeing each other's rows. One user
+    sends a handful of batches an hour, so serialising them costs nothing; a waiting batch is bounded
+    by the statement timeout like every other statement.
+    """
     conn.execute("select set_config('statement_timeout', %s, true)", (str(STATEMENT_TIMEOUT_MS),))
+    conn.execute("select pg_advisory_xact_lock(%s)", (INGEST_LOCK_KEY,))
 
 
 def rate_limit_wait(conn: psycopg.Connection) -> int | None:

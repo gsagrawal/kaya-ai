@@ -42,12 +42,35 @@ def load_json(body: bytes) -> object:
     front: NaN and Infinity (including 1e999) and the NUL character. Otherwise one bad item would fail
     the insert and the app would retry a batch that can never succeed.
     """
-    if b"\\u0000" in body:
-        raise BadRequest("NUL character")
     try:
-        return json.loads(body, parse_constant=_no_constants, parse_float=_finite_float)
+        document = json.loads(body, parse_constant=_no_constants, parse_float=_finite_float)
     except (ValueError, RecursionError) as exc:  # includes UnicodeDecodeError and JSONDecodeError
         raise BadRequest("not JSON") from exc
+    # Checked on the decoded text, not the raw bytes: "\u0000" can also arrive in a UTF-16 body, and
+    # "\ud800" decodes to a lone surrogate that Postgres refuses.
+    if not _storable_text(document):
+        raise BadRequest("text jsonb cannot store")
+    return document
+
+
+def _storable_text(document: object) -> bool:
+    """True if every string and object key can be stored in jsonb (no NUL, no lone surrogate)."""
+    pending = [document]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, dict):
+            pending.extend(node.keys())
+            pending.extend(node.values())
+        elif isinstance(node, list):
+            pending.extend(node)
+        elif isinstance(node, str):
+            if "\x00" in node:
+                return False
+            try:
+                node.encode("utf-8")  # raises for lone surrogates; valid pairs were already combined
+            except UnicodeEncodeError:
+                return False
+    return True
 
 
 def _uuid(value: object) -> uuid.UUID:
