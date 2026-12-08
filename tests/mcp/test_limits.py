@@ -1,5 +1,7 @@
 """Caps, bad arguments, and the execution limits."""
 
+from datetime import datetime
+
 import pytest
 
 from kaya.mcp import server
@@ -112,6 +114,15 @@ def test_row_caps_flag_truncation_even_when_the_rows_fit(rpc, db):
     body = rpc.ok("get_blood_pressure", **SEED_RANGE)
     assert body["_meta"]["truncated"] is True
     assert body["count"] == 233  # the average and count cover everything, not just what was returned
+    assert body["summary_range"] == [
+        SEED_RANGE["start_date"],
+        SEED_RANGE["end_date"],
+    ]  # the period of `count`
+    # The cap drops the oldest readings: the seeded (later) ones must survive, in ascending order.
+    stamps = [r["measured_at"] for r in body["readings"]]
+    assert stamps == sorted(stamps)
+    newest = db.execute("select max(measured_at) from health.blood_pressure_reading").fetchone()[0]
+    assert datetime.fromisoformat(stamps[-1]) == newest
 
 
 def test_the_61st_call_in_a_minute_is_rate_limited_and_not_logged(rpc, db):
@@ -140,3 +151,29 @@ def test_a_slow_query_hits_the_statement_timeout(rpc, db, monkeypatch):
     assert is_error and body["error"] == "internal"
     assert "sleep" not in str(body)  # no SQL or database text leaks
     assert db.execute("select status::text from health.mcp_audit").fetchone() == ("error",)
+
+
+def test_a_stalled_audit_write_is_bounded_by_the_call_deadline(rpc, monkeypatch):
+    import asyncio
+
+    async def stalled(*args, **kwargs):
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(server, "_audit", stalled)
+    monkeypatch.setattr(server, "CALL_TIMEOUT_S", 0.3)
+    body, is_error = rpc.call("get_sleep", **SEED_RANGE)
+    assert is_error and body["error"] == "internal"  # and no health data came back
+
+
+def test_every_read_of_a_call_shares_one_snapshot(rpc, monkeypatch):
+    seen = []
+
+    async def probe(reader, fmt, rng):
+        seen.append((await reader.one("show transaction_isolation"))["transaction_isolation"])
+        from kaya.mcp.response import Result
+
+        return Result(None, [])
+
+    monkeypatch.setattr(server.queries, "daily_summary", probe)
+    rpc.call("get_daily_summary", **SEED_RANGE)
+    assert seen == ["repeatable read"]
