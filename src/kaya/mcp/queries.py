@@ -206,9 +206,11 @@ async def body_measurements(rd: Reader, fmt: Formatter, rng: DateRange, kinds: l
     rows = await rd.rows(
         "select metric::text as metric, measured_at, local_date, value, unit from api.v_body "
         "where local_date between %(start)s and %(end)s and metric::text = any(%(kinds)s) "
-        "order by measured_at limit %(limit)s",
+        "order by measured_at desc limit %(limit)s",  # newest first: the cap drops the oldest rows
         {**_bounds(rng), "kinds": kinds, "limit": BODY_ROW_CAP + 1},
     )
+    capped = len(rows) > BODY_ROW_CAP
+    rows = rows[:BODY_ROW_CAP][::-1]  # back to ascending order
     measurements = [
         {
             "date": fmt.day(r["local_date"]),
@@ -217,9 +219,9 @@ async def body_measurements(rd: Reader, fmt: Formatter, rng: DateRange, kinds: l
             "value": num(r["value"]),
             "unit": r["unit"],
         }
-        for r in rows[:BODY_ROW_CAP]
+        for r in rows
     ]
-    return Result("measurements", measurements, rng, truncated=len(rows) > BODY_ROW_CAP, keep_newest=True)
+    return Result("measurements", measurements, rng, truncated=capped, keep_newest=True)
 
 
 # 7 ---------------------------------------------------------------------------------------------
@@ -228,9 +230,11 @@ async def body_measurements(rd: Reader, fmt: Formatter, rng: DateRange, kinds: l
 async def blood_pressure(rd: Reader, fmt: Formatter, rng: DateRange) -> Result:
     readings = await rd.rows(
         "select measured_at, local_date, systolic, diastolic, classification from api.v_blood_pressure "
-        "where local_date between %(start)s and %(end)s order by measured_at limit %(limit)s",
-        {**_bounds(rng), "limit": BP_ROW_CAP + 1},
+        "where local_date between %(start)s and %(end)s order by measured_at desc limit %(limit)s",
+        {**_bounds(rng), "limit": BP_ROW_CAP + 1},  # newest first: the cap drops the oldest readings
     )
+    capped = len(readings) > BP_ROW_CAP
+    readings = readings[:BP_ROW_CAP][::-1]  # back to ascending order
     summary = await rd.one(
         "select count(*) as n, round(avg(systolic), 0) as systolic, round(avg(diastolic), 0) as diastolic "
         "from api.v_blood_pressure where local_date between %(start)s and %(end)s",
@@ -244,14 +248,15 @@ async def blood_pressure(rd: Reader, fmt: Formatter, rng: DateRange) -> Result:
             "diastolic_mmhg": r["diastolic"],
             "category": r["classification"],
         }
-        for r in readings[:BP_ROW_CAP]
+        for r in readings
     ]
-    extra = {  # over every reading in the range, not only the ones returned
+    extra = {  # over every reading in the requested range, not only the ones returned
+        "summary_range": [fmt.day(rng.start), fmt.day(rng.end)],  # `_meta.range` shrinks when truncated
         "count": summary["n"],
         "average_systolic_mmhg": num(summary["systolic"]),
         "average_diastolic_mmhg": num(summary["diastolic"]),
     }
-    return Result("readings", rows, rng, extra=extra, truncated=len(readings) > BP_ROW_CAP, keep_newest=True)
+    return Result("readings", rows, rng, extra=extra, truncated=capped, keep_newest=True)
 
 
 # 8 ---------------------------------------------------------------------------------------------
@@ -293,11 +298,12 @@ async def metric_trend(
             "where metric = %(metric)s and local_date between %(start)s and %(end)s"
         )
         before = rng.preceding()
-        now_stats = _stats(await rd.one(overall, params))
-        prev_stats = _stats(await rd.one(overall, {"metric": series, **_bounds(before)}))
-        change = None
-        if now_stats["avg"] is not None and prev_stats["avg"]:
-            change = round((now_stats["avg"] - prev_stats["avg"]) / prev_stats["avg"] * 100, 1)
+        now_row = await rd.one(overall, params)
+        prev_row = await rd.one(overall, {"metric": series, **_bounds(before)})
+        now_stats, prev_stats = _stats(now_row), _stats(prev_row)
+        change = None  # computed from the unrounded averages, so rounding cannot distort or zero it
+        if now_row and prev_row and now_row["avg"] is not None and prev_row["avg"]:
+            change = round(float((now_row["avg"] - prev_row["avg"]) / prev_row["avg"] * 100), 1)
         extra["comparison"] = {
             "current": now_stats,
             "previous_range": [fmt.day(before.start), fmt.day(before.end)],
