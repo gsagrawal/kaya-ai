@@ -50,8 +50,8 @@ READ_ONLY = ToolAnnotations(
 StartDate = Annotated[
     str | None,
     Field(
-        description="First local calendar date, YYYY-MM-DD, in the user's time zone. "
-        "Default: 6 days before end_date.",
+        description="First local calendar date, YYYY-MM-DD, as recorded with each record (the phone's UTC "
+        "offset at the time). Default: 6 days before end_date.",
         pattern=DATE_PATTERN,
     ),
 ]
@@ -107,8 +107,9 @@ class KayaServer(FastMCP):
         super().__init__(
             name="kaya",
             instructions=(
-                "Read-only access to one person's Apple Health data. Dates are local calendar dates in "
-                "the time zone given in each response's _meta. Field names carry their units."
+                "Read-only access to one person's Apple Health data. Dates are local calendar dates "
+                "as recorded with each record; timestamps use the time zone in each response's _meta. "
+                "Field names carry their units."
             ),
             stateless_http=True,
             json_response=True,
