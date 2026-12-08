@@ -38,3 +38,6 @@ DerivedData/
 # Swift build output
 ios/KayaCore/.build/
 .swiftpm/
+
+# Stray downloaded wheels
+/*.whl
