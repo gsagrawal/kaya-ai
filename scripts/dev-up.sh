@@ -152,6 +152,8 @@ if [ "$smoke" = 1 ]; then
     INGEST_TOKEN="$INGEST_TOKEN" MCP_TOKEN="$MCP_TOKEN" scripts/smoke.sh
 fi
 
+all_alive || exit 1  # again after the smoke test: a service may have died while it ran
+
 cat <<MSG
 
 Kaya is running.
