@@ -80,10 +80,13 @@ def bad_envelopes(fixture):
         "NaN constant": b'{"schema": NaN}',
         "not an object": b"[]",
         "number beyond float range": b'{"schema": "kaya.v1", "items": [{"qty": 1e999}]}',
-        "NUL character": b'{"schema": "kaya.v1", "stream": "sleep", "items": [{"x": "a\\u0000b"}]}',
-        "NUL character as an object key": b'{"schema": "kaya.v1", "items": [{"a\\u0000": 1}]}',
-        "NUL in a UTF-16 body": '{"schema": "kaya.v1", "items": ["a\\u0000"]}'.encode("utf-16"),
-        "lone surrogate": b'{"schema": "kaya.v1", "stream": "workouts", "items": [{"x": "\\ud800"}]}',
+        "NUL character": json.dumps(fixture("sleep") | {"items": [{"x": "a\u0000b"}]}).encode(),
+        # Built from a valid fixture so that only the decoded text can make them fail.
+        "NUL character as an object key": json.dumps(
+            fixture("workouts") | {"items": [{"a\u0000": 1}]}
+        ).encode(),
+        "NUL in a UTF-16 body": json.dumps(fixture("workouts") | {"items": ["a\u0000"]}).encode("utf-16"),
+        "lone surrogate": json.dumps(fixture("workouts") | {"items": [{"x": "\ud800"}]}).encode(),
         "nested too deep": b"[" * 200_000,
         "window from at the edge of the calendar": fixture("hourly")
         | {"window": {"from": "0001-01-01T00:00:00+05:00", "to": "2025-03-01T11:00:00+05:30"}},
