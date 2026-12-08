@@ -84,11 +84,7 @@ def test_a_first_sync_shows_up_in_every_tool(phone, claude):
     assert day["workouts_count"] == 1 and day["weight_kg"] == 72.4
 
     workouts = claude.ok("get_workouts", **DAYS)["workouts"]
-    assert [w["type"] for w in workouts] == ["strength", "running"] or workouts[0]["type"] in {
-        "running",
-        "strength",
-        "other",
-    }
+    assert [w["type"] for w in workouts] == ["other", "strength", "running"]  # newest first
     run = claude.ok("get_workouts", workout_type="running", **DAYS)["workouts"][0]
     assert (run["distance_km"], run["duration_min"], run["is_indoor"]) == (6.2, 40, False)
     assert claude.ok("get_workout", workout_id=run["workout_id"])["workouts"] == [run]

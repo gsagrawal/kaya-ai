@@ -78,7 +78,7 @@ container, a VPS, Neon, RDS.
    The owner role can `SET ROLE` to `purge_job`, which holds only the delete rights the purge needs.
 6. **Local Docker, for development:**
    ```bash
-   docker run -d --name kaya-pg -e POSTGRES_PASSWORD=dev -p 54329:5432 postgres:17
+   docker run -d --name kaya-pg -e POSTGRES_PASSWORD=dev -p 127.0.0.1:54329:5432 postgres:17
    export ADMIN_DB_URL='postgresql://postgres:dev@localhost:54329/postgres'
    ```
    then step 1. To run the test suite against it, add `KAYA_DB_IS_DISPOSABLE=1` and `DATABASE_URL`, and create
@@ -104,14 +104,17 @@ second one, say so and the MCP service moves to Cloud Run per [ADR-005](10-decis
 
 ## 5. Smoke test
 
-This writes the **invented** fixture data to the database and reads it back through the connector's tools:
+This writes the **invented** fixture data to the database and reads it back through the connector's tools.
+**Run it only once, on a database that holds no real data yet, before the app's first sync.** The sample hourly
+batch replaces whatever hourly rows sit in its March 2025 window, and the cleanup below deletes everything.
 
 ```bash
 INGEST_URL=https://<ingest-host> INGEST_TOKEN=... \
 MCP_URL=https://<mcp-host>/mcp MCP_TOKEN=... scripts/smoke.sh
 ```
 
-Every line should say `ok`. Then remove the sample rows so only your real data remains (run as the owner):
+Every line should say `ok`. Then empty the tables so the first real sync starts clean (run as the owner, and
+only while the database holds nothing but the sample rows):
 
 ```sql
 truncate health.raw_payload, health.metric_hourly, health.workout, health.sleep_segment,
@@ -152,7 +155,8 @@ supabase/tests/standalone.sh uv run pytest tests/e2e   # phone payloads in, Clau
 ```
 
 To start the whole backend on your own machine with one command (Postgres in Docker, migrations, ingest on 8101,
-MCP on 8102, tokens kept in the git-ignored `.env.local-dev`), run `scripts/dev-up.sh`; add `--smoke` to also write
+MCP on 8102, tokens kept in the git-ignored `.env.local-dev`), run `scripts/dev-up.sh` (use a database or cluster of your own for it: it sets passwords on the shared
+`ingest_writer` and `mcp_reader` roles); add `--smoke` to also write
 the invented fixture rows and check both services.
 
 To run the services by hand against a local Supabase stack, apply the migrations, run `supabase/setup_logins.sql`
