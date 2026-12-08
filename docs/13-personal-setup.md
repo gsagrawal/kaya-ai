@@ -51,6 +51,40 @@ scripts/new-token.sh   # database password for mcp_reader
    `mcp_reader.<project-ref>` and the MCP password for `MCP_DB_URL`. The pooler user is `<role>.<project-ref>`.
 5. Optional but recommended: schedule the 14-day payload purge ([supabase/README.md](../supabase/README.md)).
 
+### 3b. Using plain Postgres instead of Supabase
+
+Supabase is the convenient default, not a requirement: the services use `psycopg` and a normal connection
+string, with no Supabase client, auth or API. Any Postgres 15 or newer works (tested on 17): a Docker
+container, a VPS, Neon, RDS.
+
+1. **Create the database and apply the migrations** with plain `psql`, as the owner, in file order:
+   ```bash
+   export ADMIN_DB_URL='postgresql://postgres:<password>@<host>:5432/<db>'
+   for f in supabase/migrations/*.sql; do psql "$ADMIN_DB_URL" -X -v ON_ERROR_STOP=1 -f "$f"; done
+   ```
+   Skip `supabase/seed/seed.sql` (invented test data). The `anon` and `authenticated` roles are not needed.
+2. **Give the two roles a login** exactly as in step 3 (`supabase/setup_logins.sql`).
+3. **Connection strings** are ordinary: `postgresql://ingest_writer:<pw>@<host>:5432/<db>` for `INGEST_DB_URL`
+   and the same with `mcp_reader` for `MCP_DB_URL`. Use `?sslmode=require` on anything reachable over the
+   internet.
+4. **Connections from Vercel:** each serverless call opens a new connection, so put a pooler in front if your
+   host has none (PgBouncer in transaction mode, or a host with built-in pooling such as Neon). The code
+   already works through a transaction pooler.
+5. **Purge job:** the migration creates `health.purge_expired()`, but `pg_cron` is Supabase's way of
+   scheduling it. On plain Postgres, run it daily from system cron or any scheduler:
+   ```bash
+   psql "$ADMIN_DB_URL" -X -c "set role purge_job; select health.purge_expired();"
+   ```
+   The owner role can `SET ROLE` to `purge_job`, which holds only the delete rights the purge needs.
+6. **Local Docker, for development:**
+   ```bash
+   docker run -d --name kaya-pg -e POSTGRES_PASSWORD=dev -p 54329:5432 postgres:17
+   export ADMIN_DB_URL='postgresql://postgres:dev@localhost:54329/postgres'
+   ```
+   then step 1. To run the test suite against it, add `KAYA_DB_IS_DISPOSABLE=1` and `DATABASE_URL`, and create
+   the stand-in roles first with `psql "$ADMIN_DB_URL" -f supabase/tests/support/supabase_roles.sql`.
+   Your phone cannot reach `localhost`: for the full phone test the services need a public HTTPS URL.
+
 ## 4. Deploy the two services (Vercel) *(unverified)*
 
 Create **two** Vercel projects from this GitHub repository. For each, set the *Root Directory* and leave
