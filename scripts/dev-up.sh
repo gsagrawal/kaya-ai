@@ -61,9 +61,12 @@ set +a
 # 3. Migrations and logins, only on a fresh database ----------------------------------------------------------
 # All migrations run in ONE transaction, so an interrupted first run leaves nothing behind and the "health
 # schema exists" check below can only mean "fully migrated". The logins are (re)set only when the schema is new,
-# the secrets file is new, or the roles are not both login-enabled yet (an interrupted earlier run); otherwise
-# they are left alone, because the roles are shared by the whole Postgres cluster.
+# the secrets file is new, the roles are not both login-enabled, or no earlier run finished the password step
+# (a marker file is written after it commits); otherwise they are left alone, because the roles are shared by the whole Postgres cluster.
+logins_done="$env_file.logins-done"  # written only after the password transaction commits
 set_logins=$fresh_env
+[ "$fresh_env" = 1 ] && rm -f "$logins_done"
+[ -f "$logins_done" ] || set_logins=1
 if [ "$(psql "$ADMIN_DB_URL" -X -At -c "select to_regnamespace('health') is not null")" = f ]; then
   args=()
   for f in supabase/migrations/*.sql; do args+=(-f "$f"); done
@@ -77,6 +80,7 @@ fi
 if [ "$set_logins" = 1 ]; then
   psql "$ADMIN_DB_URL" -X -q -v ON_ERROR_STOP=1 --single-transaction -v ingest_pw="$INGEST_DB_PW" \
     -v mcp_pw="$MCP_DB_PW" -f supabase/setup_logins.sql >/dev/null
+  touch "$logins_done"
 fi
 
 # Same server and database as ADMIN_DB_URL, but logging in as the two least-privilege roles. Any owner login
