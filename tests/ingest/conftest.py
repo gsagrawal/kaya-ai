@@ -10,6 +10,7 @@ from pathlib import Path
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from psycopg.conninfo import make_conninfo
 
 from kaya.ingest.app import create_app
 from kaya.ingest.settings import Settings
@@ -17,6 +18,7 @@ from tests.conftest import wipe
 
 TOKEN = "test-token-" + "x" * 40
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "kaya.v1"
+WRITER_PASSWORD = "ingest-writer-test"
 
 
 def load_fixture(name: str) -> dict:
@@ -48,6 +50,14 @@ def unused_db_client():
     client = TestClient(app, headers={"Authorization": f"Bearer {TOKEN}"})
     client.db_calls = calls
     return client
+
+
+@pytest.fixture(scope="session")
+def writer_url(admin_url):
+    """ingest_writer is NOLOGIN in the migrations; hosted setup gives it a password, so do the same."""
+    with psycopg.connect(admin_url, autocommit=True) as conn:
+        conn.execute(f"alter role ingest_writer login password '{WRITER_PASSWORD}'")
+    return make_conninfo(admin_url, user="ingest_writer", password=WRITER_PASSWORD)
 
 
 @pytest.fixture
