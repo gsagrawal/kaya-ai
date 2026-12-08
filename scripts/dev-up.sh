@@ -42,7 +42,9 @@ done
 psql "$ADMIN_DB_URL" -X -q -c 'select 1' >/dev/null || { echo "cannot reach the database" >&2; exit 1; }
 
 # 2. Secrets, generated once ----------------------------------------------------------------------------------
+fresh_env=0
 if [ ! -f "$env_file" ]; then
+  fresh_env=1
   umask 077
   {
     echo "INGEST_TOKEN=$(scripts/new-token.sh)"
@@ -57,45 +59,78 @@ set -a
 set +a
 
 # 3. Migrations and logins, only on a fresh database ----------------------------------------------------------
+# All migrations run in ONE transaction, so an interrupted first run leaves nothing behind and the "health
+# schema exists" check below can only mean "fully migrated". The logins are (re)set only when the schema is new
+# or the secrets file is new, because the roles are shared by the whole Postgres cluster.
+set_logins=$fresh_env
 if [ "$(psql "$ADMIN_DB_URL" -X -At -c "select to_regnamespace('health') is not null")" = f ]; then
-  for f in supabase/migrations/*.sql; do psql "$ADMIN_DB_URL" -X -q -v ON_ERROR_STOP=1 -f "$f" >/dev/null; done
+  args=()
+  for f in supabase/migrations/*.sql; do args+=(-f "$f"); done
+  psql "$ADMIN_DB_URL" -X -q -v ON_ERROR_STOP=1 --single-transaction "${args[@]}" >/dev/null
   echo "migrations applied"
+  set_logins=1
 fi
-psql "$ADMIN_DB_URL" -X -q -v ON_ERROR_STOP=1 -v ingest_pw="$INGEST_DB_PW" -v mcp_pw="$MCP_DB_PW" \
-  -f supabase/setup_logins.sql >/dev/null
+if [ "$set_logins" = 1 ]; then
+  psql "$ADMIN_DB_URL" -X -q -v ON_ERROR_STOP=1 --single-transaction -v ingest_pw="$INGEST_DB_PW" \
+    -v mcp_pw="$MCP_DB_PW" -f supabase/setup_logins.sql >/dev/null
+fi
 
-# Same server and database as ADMIN_DB_URL, but logging in as the two least-privilege roles.
+# Same server and database as ADMIN_DB_URL, but logging in as the two least-privilege roles. Any owner login
+# written in the query string (?user=...&password=...) is dropped, since libpq would prefer it over ours.
 swap_user() { python3 -c '
 import sys
-from urllib.parse import urlsplit, urlunsplit, quote
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 u = urlsplit(sys.argv[1])
+host = u.hostname or ""
+if ":" in host:  # an IPv6 literal needs its brackets back
+    host = f"[{host}]"
 password = quote(sys.argv[3], safe="")
-netloc = f"{sys.argv[2]}:{password}@{u.hostname}" + (f":{u.port}" if u.port else "")
-print(urlunsplit((u.scheme, netloc, u.path, u.query, u.fragment)))' "$ADMIN_DB_URL" "$1" "$2"; }
-export INGEST_DB_URL MCP_DB_URL
+netloc = f"{sys.argv[2]}:{password}@{host}" + (f":{u.port}" if u.port else "")
+query = urlencode([(k, v) for k, v in parse_qsl(u.query) if k not in ("user", "password")])
+print(urlunsplit((u.scheme, netloc, u.path, query, u.fragment)))' "$ADMIN_DB_URL" "$1" "$2"; }
 INGEST_DB_URL="$(swap_user ingest_writer "$INGEST_DB_PW")"
 MCP_DB_URL="$(swap_user mcp_reader "$MCP_DB_PW")"
 export USER_TZ="${USER_TZ:-Asia/Kolkata}"
 
 # 4. Services -------------------------------------------------------------------------------------------------
+# Each service gets only its own token and database login, never the other's or the owner's.
+# Refuse to start on a port something else already holds: it could answer our readiness check by mistake.
+for port in "$ingest_port" "$mcp_port"; do
+  if (exec 3<>"/dev/tcp/$host/$port") 2>/dev/null; then
+    echo "port $port on $host is already in use (an earlier dev-up still running?)" >&2
+    exit 1
+  fi
+done
+
+# Job control gives each service its own process group, so cleanup also stops uvicorn behind `uv run`.
+set -m
 pids=()
-cleanup() { [ ${#pids[@]} -gt 0 ] && kill "${pids[@]}" 2>/dev/null || true; }
+cleanup() {
+  for pid in ${pids[@]+"${pids[@]}"}; do kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true; done
+}
 trap cleanup EXIT INT TERM
 
-uv run uvicorn apps.ingest.index:app --host "$host" --port "$ingest_port" --log-level warning &
+env -u ADMIN_DB_URL -u MCP_TOKEN -u MCP_DB_URL INGEST_DB_URL="$INGEST_DB_URL" \
+  uv run uvicorn apps.ingest.index:app --host "$host" --port "$ingest_port" --log-level warning &
 pids+=($!)
-uv run uvicorn apps.mcp.index:app --host "$host" --port "$mcp_port" --log-level warning &
+env -u ADMIN_DB_URL -u INGEST_TOKEN -u INGEST_DB_URL MCP_DB_URL="$MCP_DB_URL" \
+  uv run uvicorn apps.mcp.index:app --host "$host" --port "$mcp_port" --log-level warning &
 pids+=($!)
 
-# The MCP server has no /health route and answers 401 without a token: any HTTP answer means it is up.
-for url in "http://$host:$ingest_port/health" "http://$host:$mcp_port/mcp"; do
-  up=0
+# Ready means the expected answer from OUR process: ingest answers /health with 200, and the MCP server answers
+# 401 to a request without a token (it has no /health route). If a child exits (for example because another
+# program already holds its port), stop instead of trusting whatever answers there.
+wait_for() { # wait_for <pid> <url> <expected-status>
   for _ in $(seq 1 30); do
-    if [ "$(curl -s -o /dev/null -w '%{http_code}' "$url")" != 000 ]; then up=1; break; fi
+    kill -0 "$1" 2>/dev/null || { echo "service for $2 exited; is the port already in use?" >&2; exit 1; }
+    [ "$(curl -s -o /dev/null -w '%{http_code}' "$2")" = "$3" ] && return 0
     sleep 1
   done
-  [ "$up" = 1 ] || { echo "service did not start: $url" >&2; exit 1; }
-done
+  echo "service did not start: $2" >&2
+  exit 1
+}
+wait_for "${pids[0]}" "http://$host:$ingest_port/health" 200
+wait_for "${pids[1]}" "http://$host:$mcp_port/mcp" 401
 
 if [ "$smoke" = 1 ]; then
   INGEST_URL="http://$host:$ingest_port" MCP_URL="http://$host:$mcp_port/mcp" \
