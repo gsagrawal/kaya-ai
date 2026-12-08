@@ -16,12 +16,21 @@ enum Keychain {
         return String(data: data, encoding: .utf8)
     }
 
+    /// Replaces the stored token without ever deleting the old one first: if storing the new one fails, the
+    /// old token is still there (the server accepts both during a rotation overlap). An empty token clears it.
     @discardableResult
     static func setToken(_ token: String) -> Bool {
-        SecItemDelete(base() as CFDictionary)
-        guard !token.isEmpty else { return true }
+        if token.isEmpty {
+            let status = SecItemDelete(base() as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }
+        let data = Data(token.utf8)
+        let update = [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock]
+        let status = SecItemUpdate(base() as CFDictionary, update as CFDictionary)
+        if status == errSecSuccess { return true }
+        guard status == errSecItemNotFound else { return false }
         var attributes = base()
-        attributes[kSecValueData as String] = Data(token.utf8)
+        attributes[kSecValueData as String] = data
         attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
         return SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess
     }
