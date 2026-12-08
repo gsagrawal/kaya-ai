@@ -77,6 +77,8 @@ final class AppModel: ObservableObject {
         repeat {
             rerunRequested = false
             await syncPass(engine)
+            // Cut short by cancellation: the pass did not finish, so keep the request alive for a waiting caller.
+            if Task.isCancelled { rerunRequested = true }
         } while rerunRequested && !Task.isCancelled
     }
 
@@ -123,6 +125,7 @@ final class AppModel: ObservableObject {
             rerunRequested = false
             let note = message
             await syncPass(engine)
+            if Task.isCancelled { rerunRequested = true }  // unfinished: a waiting caller must run it
             if missed > 0 && message == nil { message = note }  // keep the "incomplete" notice the pass would clear
         }
     }
