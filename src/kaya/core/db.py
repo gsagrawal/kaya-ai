@@ -12,3 +12,10 @@ def connect(url: str) -> psycopg.Connection:
     (which live on one server connection) must be off: prepare_threshold=None.
     """
     return psycopg.connect(url, prepare_threshold=None, connect_timeout=CONNECT_TIMEOUT_S)
+
+
+async def connect_async(url: str) -> psycopg.AsyncConnection:
+    """The same, for the async MCP service."""
+    return await psycopg.AsyncConnection.connect(
+        url, prepare_threshold=None, connect_timeout=CONNECT_TIMEOUT_S
+    )

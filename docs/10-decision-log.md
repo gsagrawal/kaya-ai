@@ -178,3 +178,25 @@ Format: context, decision, alternatives, consequences. Status is one of **Accept
 **Alternatives.** An in-memory rate limiter (useless across serverless instances); window-replace limited to the metrics present in the payload (cannot propagate the deletion of every hour of a metric).
 
 **Consequences.** The iOS app (P3) must send complete windows and treat 429 as retryable. The HealthKit activity-type numbers in `validate.WORKOUT_TYPES` are confirmed in P3.
+
+## ADR-015 — MCP implementation choices that refine doc 06
+
+**Status:** Accepted (implemented in `src/kaya/mcp/`).
+
+**Context.** Building the server from [06](06-mcp-design.md) left several details open.
+
+**Decision.**
+
+1. **SDK:** the official `mcp` package, pinned below 2.0 (`mcp.server.fastmcp.FastMCP`). Version 2 renames the class and changes the API; the pin keeps this code and the doc's wording in step until a deliberate upgrade.
+2. **One choke point.** `KayaServer.call_tool` applies the rate limit, a read transaction with a 5 s statement timeout, typed errors and the audit row for every tool, so a new tool cannot forget them. Tools only validate arguments and call a query.
+3. **Typed errors for every failure,** including schema violations that the SDK would otherwise report with its own text (which can echo the input). The set gains `rate_limited`. Unknown tool names are `invalid_argument` and are not audited, because the name is caller-supplied text.
+4. **Rate limit (60 per minute)** is counted from `mcp_audit` through the new `api.calls_in_last_minute()` (migration `…000008`), since instances share nothing but the database. Rate-limited calls are not audited, so a flood cannot grow the table.
+5. **Audit fails closed:** if the audit row cannot be written, the call returns `internal` and no data.
+6. **Responses are compact JSON text only** (no structured-content duplicate), trimmed to 8,000 bytes by dropping trailing rows; `_meta.truncated` is set, the note `truncated_narrow_the_range` is added, and `_meta.range` then states the dates the returned rows cover. Row caps (50 workouts, 200 body or BP rows) set `truncated` too. A 92-day daily summary does not fit in 8 KB; it is returned truncated, as the doc's "about 8 KB by default" implies.
+7. **`get_metric_trend`:** buckets are Monday-start weeks and calendar months over daily values; `compare_to_previous` returns summary statistics (min, avg, max, count) and the percent change of the average for the equal-length preceding period, not a second bucket series. `get_sync_status` is `fresh` if any stream was ingested within 24 hours.
+8. **Best effort, not exact:** the 60-per-minute count is read before the call and the audit row written after it, so a burst of simultaneous calls can overshoot. That is acceptable for a single-user connector. Each call is also bounded to 10 s overall, covering connecting, the rate check, the queries and the audit write; on expiry nothing is returned. The rate check and the audit write have their own statement timeout, and all reads of one call share one `REPEATABLE READ` snapshot, so a trend's buckets and its comparison cannot straddle an ingest commit. `USER_TZ` should match the phone's zone, because the views decide "today" from the phone's offset. Trimming for size, and the 200-row caps, drop the oldest rows of date-ascending lists, so the newest survive. When blood-pressure rows are trimmed, `_meta.range` covers the returned rows while `summary_range` states the requested period that `count` and the averages cover.
+9. **Transport hardening:** requests over 16 KB are refused, and DNS-rebinding protection is off because the host is public and every request is token-authenticated.
+
+**Alternatives.** Per-tool decorators for audit and limits (easy to forget on a new tool); an in-memory rate limiter (useless across serverless instances); letting the SDK report validation errors (they can quote the input).
+
+**Consequences.** The deployment spike (P5) must confirm that the Vercel Python runtime runs the ASGI lifespan that FastMCP's session manager needs.

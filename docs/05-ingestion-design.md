@@ -22,7 +22,7 @@ Status: proposed · The sender is the project's own iOS app ([11](11-ios-app-des
 | 401 | Missing or wrong token (constant-time compare; no hint which) | `{"error":"unauthorized"}` |
 | 413 / 415 | Too large / wrong type | |
 | 429 | Rate limit exceeded | `Retry-After` header |
-| 5xx | Database or internal failure; nothing was committed | `{"error":"retry"}` |
+| 5xx | Database or internal failure; the batch was rolled back, except that the connection can drop just after the commit, so treat the outcome as unknown and resend (writes are keyed, so a resend is harmless; the same `client_batch_id` returns the saved result) | `{"error":"retry"}` |
 
 Rule: **a 2xx is sent only after the transaction commits.** The app advances its anchor only on a 2xx ([11 §5.2](11-ios-app-design.md#52-algorithm-for-one-stream)), so a lost response means a harmless resend. Row-level rejects are reported inside a 200, because retrying a row that can never be valid would loop.
 

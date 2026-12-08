@@ -8,7 +8,7 @@ from decimal import Decimal
 import pytest
 
 from kaya.ingest import store
-from tests.ingest.conftest import wipe
+from tests.conftest import wipe
 
 STREAM_TABLES = {
     "hourly": "metric_hourly",

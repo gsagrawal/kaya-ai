@@ -5,7 +5,7 @@ synthetic seed data and automated tests. Nothing here talks to a hosted project.
 
 | Path | What |
 |---|---|
-| `migrations/` | schemas, enums, tables, roles and privileges, row-level security, `api` views, audit function, purge function |
+| `migrations/` | schemas, enums, tables, roles and privileges, row-level security, `api` views, audit and call-rate functions, purge function |
 | `seed/seed.sql` | invented data for seven days (2025-03-01 to 03-07, UTC+05:30); the tests assert exact rollups on it |
 | `tests/` | plain-SQL tests; each file runs in a transaction and rolls back |
 | `config.toml` | minimal Supabase CLI config; `health` and `api` are not exposed through the Data API |
