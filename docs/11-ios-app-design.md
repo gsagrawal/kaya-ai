@@ -67,6 +67,7 @@ Each stream reads from HealthKit and posts batches in the `kaya.v1` format defin
 
 Notes:
 
+- **History limit.** Anchored streams read only samples that start within the last 90 days, on the first read and on later ones (a rolling cutoff), so the "All Recorded Data" grant does not upload older history. A sample added later with a start date older than 90 days is not sent. Deletions are not filtered.
 - **No double counting.** Statistics queries ask HealthKit to merge iPhone and Watch contributions the way the Health app does. The result is checked against the Health app for several days in spike S5.
 - **Deletions.** Anchored queries also return deleted objects. The app sends them as `deleted` items so the server marks those rows deleted. Hourly buckets use window-replace semantics ([05 §5](05-ingestion-design.md#5-idempotency)).
 - **Units** are converted on the device with `HKUnit` to the units fixed in the contract (kcal, count, bpm, kg, percent, cm, mmHg, mL/kg·min, metres, seconds).

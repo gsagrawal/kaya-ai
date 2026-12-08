@@ -29,6 +29,15 @@ class AnchoredSource: StreamSource, @unchecked Sendable {
         self.stream = stream; self.key = key; self.sampleType = sampleType; self.health = health; self.zone = zone
     }
 
+    /// Samples older than this many days are never sent, on the first read or later: the design limits history to
+    /// 90 days (docs/11 §4), and "All Recorded Data" access would otherwise upload everything the phone holds.
+    static let historyDays = 90
+
+    private static func historyPredicate() -> NSPredicate? {
+        guard let cutoff = Calendar.current.date(byAdding: .day, value: -historyDays, to: Date()) else { return nil }
+        return HKQuery.predicateForSamples(withStart: cutoff, end: nil, options: [])
+    }
+
     func items(for sample: HKSample) async -> [Item] { [] }
 
     func page(after anchor: Data?, limit: Int) async throws -> SourcePage {
@@ -42,7 +51,7 @@ class AnchoredSource: StreamSource, @unchecked Sendable {
 
     private func query(_ anchor: HKQueryAnchor?, limit: Int) async throws -> Changes {
         try await withCheckedThrowingContinuation { continuation in
-            let query = HKAnchoredObjectQuery(type: sampleType, predicate: nil, anchor: anchor, limit: limit) {
+            let query = HKAnchoredObjectQuery(type: sampleType, predicate: Self.historyPredicate(), anchor: anchor, limit: limit) {
                 _, samples, deleted, newAnchor, error in
                 if let error { return continuation.resume(throwing: sourceError(error)) }
                 continuation.resume(returning: Changes(
