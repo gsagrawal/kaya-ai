@@ -1,0 +1,135 @@
+# 13 · Personal setup: from empty accounts to asking Claude about your health data
+
+Status: written alongside the code, **not yet followed on real accounts**. Steps marked *(unverified)* depend on
+hosting behaviour the design still lists as spikes ([08](08-feasibility-and-risks.md#spikes)). If one fails, note
+what happened in the decision log; the local rehearsal in section 8 shows the code itself works.
+
+You end up with: your iPhone app sending Health data to your ingest service, which writes to your Supabase
+database, which your MCP server exposes read-only to Claude as a custom connector.
+
+## 1. What you need
+
+| Item | Notes |
+|---|---|
+| A Mac with Xcode that supports the iOS 27.2 SDK | To build and install the app ([11 §8](11-ios-app-design.md#8-build-signing-and-the-weekly-rebuild)) |
+| An iPhone with Developer Mode on, and the Apple Watch paired | Free Apple account is enough, with the weekly rebuild |
+| Supabase account (with MFA) | Free tier |
+| Vercel account (GitHub login) | Hobby tier, two projects from this repo |
+| Claude Pro | Custom connectors |
+| `psql`, `uv` and the [Supabase CLI](https://supabase.com/docs/guides/cli) on the Mac | |
+
+## 2. Make the secrets
+
+Four random values, kept in a password manager. **Never commit them** and never paste them into chat or an issue.
+
+```bash
+scripts/new-token.sh   # run it for INGEST_TOKEN
+scripts/new-token.sh   # MCP_TOKEN: must be a different value
+scripts/new-token.sh   # database password for ingest_writer
+scripts/new-token.sh   # database password for mcp_reader
+```
+
+## 3. Database (Supabase)
+
+1. Create a project; note the project reference, region and database password. Set a long database password.
+2. Apply the migrations from the repo root:
+
+   ```bash
+   supabase link --project-ref <project-ref>
+   supabase db push
+   ```
+
+   Do **not** run `supabase/seed/seed.sql` on this project; it is invented data for local testing.
+3. Give the two service roles a login (the migrations create them without one). Use the owner connection string
+   from the dashboard (Connect → Direct or Session pooler) as `ADMIN_DB_URL`:
+
+   ```bash
+   psql "$ADMIN_DB_URL" -v ingest_pw='<ingest password>' -v mcp_pw='<mcp password>' -f supabase/setup_logins.sql
+   ```
+4. Build the two service connection strings from the dashboard's **Transaction pooler** string (port 6543):
+   replace its user and password with `ingest_writer.<project-ref>` and the ingest password for `INGEST_DB_URL`, and
+   `mcp_reader.<project-ref>` and the MCP password for `MCP_DB_URL`. The pooler user is `<role>.<project-ref>`.
+5. Optional but recommended: schedule the 14-day payload purge ([supabase/README.md](../supabase/README.md)).
+
+## 4. Deploy the two services (Vercel) *(unverified)*
+
+Create **two** Vercel projects from this GitHub repository. For each, set the *Root Directory* and leave
+"Include source files outside of the Root Directory" on (the entrypoints import `src/`).
+
+| Project | Root directory | Environment variables |
+|---|---|---|
+| `kaya-ingest` | `apps/ingest` | `INGEST_TOKEN`, `INGEST_DB_URL` |
+| `kaya-mcp` | `apps/mcp` | `MCP_TOKEN`, `MCP_DB_URL`, `USER_TZ` (e.g. `Asia/Kolkata`; set it to the time zone your phone is in) |
+
+The ingest project must never hold `MCP_DB_URL` and the MCP project must never hold `INGEST_DB_URL`
+([03 §3](03-architecture.md#3-trust-boundaries)). Note the two HTTPS URLs Vercel gives you.
+
+If a deployment fails to start, read its function logs first. The most likely causes are the Python runtime not
+finding `src/` (check the root-directory setting) or not running the ASGI startup the MCP server needs; if the
+second one, say so and the MCP service moves to Cloud Run per [ADR-005](10-decision-log.md#adr-005--mcp-and-ingest-hosting).
+
+## 5. Smoke test
+
+This writes the **invented** fixture data to the database and reads it back through the connector's tools:
+
+```bash
+INGEST_URL=https://<ingest-host> INGEST_TOKEN=... \
+MCP_URL=https://<mcp-host>/mcp MCP_TOKEN=... scripts/smoke.sh
+```
+
+Every line should say `ok`. Then remove the sample rows so only your real data remains (run as the owner):
+
+```sql
+truncate health.raw_payload, health.metric_hourly, health.workout, health.sleep_segment,
+         health.quantity_sample, health.blood_pressure_reading, health.ingest_batch, health.mcp_audit;
+```
+
+## 6. Connect Claude *(unverified: spike S3)*
+
+1. Claude on the web: Customize → Connectors → Add custom connector. URL `https://<mcp-host>/mcp`.
+2. Choose API key sign-in and enter `MCP_TOKEN`. (If your plan only offers OAuth, stop: that is the fallback in
+   [ADR-006](10-decision-log.md#adr-006--mcp-authentication) and needs code.)
+3. Start a chat, enable the connector, ask "How fresh is my health data?". It should call `get_sync_status`.
+4. Check the connector also appears in the Claude mobile app.
+
+## 7. Install the app on your phone
+
+Follow [ios/README.md](../ios/README.md) (added with the app): copy `ios/Config.example.xcconfig` to
+`ios/Config.xcconfig`, set your own team and bundle identifier, run on the phone, enter the ingest URL and
+`INGEST_TOKEN` in the app's Settings, grant Health access (**All Recorded Data and Future Data**), press
+"Sync now", then "Backfill 90 days".
+
+Unlock the phone while it syncs: HealthKit is unreadable while locked. Rebuild every 6 days.
+
+## 8. Check it worked
+
+1. In the app, every stream shows a recent successful sync and non-zero counts.
+2. In Claude: "How fresh is my data?" then ask the acceptance questions in [01 §8](01-requirements.md#8-acceptance-criteria-system-level).
+3. Compare five days of steps and active energy with the Health app (spike S5).
+4. In the database, `select tool, status, rows_returned from health.mcp_audit order by id desc limit 10` (as the owner)
+   shows what Claude asked.
+
+### Rehearsal without any accounts
+
+The same code runs locally, which is the quickest way to see the flow or debug it:
+
+```bash
+supabase/tests/standalone.sh uv run pytest tests/e2e   # phone payloads in, Claude tools out, real roles and views
+```
+
+To run the services by hand against a local Supabase stack, apply the migrations, run `supabase/setup_logins.sql`
+as above, set the env vars from `.env.example`, then `uv run uvicorn apps.ingest.index:app --port 8101` and
+`uv run uvicorn apps.mcp.index:app --port 8102`, and point `scripts/smoke.sh` at them. To try the connector against
+your laptop before deploying, expose port 8102 with a tunnel (for example `cloudflared tunnel --url http://localhost:8102`)
+and use that HTTPS URL plus `/mcp` in step 6. Stop the tunnel afterwards.
+
+## 9. When something is wrong
+
+| Symptom | Check |
+|---|---|
+| App says "token rejected" | `INGEST_TOKEN` in the app equals the Vercel value; no trailing space |
+| App syncs but Claude sees nothing | `get_sync_status`; `select * from health.ingest_batch order by received_at desc limit 5` |
+| `get_sync_status` says stale | Phone locked or app not opened; open the app and unlock the phone |
+| Claude says the connector failed | `scripts/smoke.sh` against the MCP URL; Vercel function logs |
+| Days look incomplete | `coverage_hours` in the daily summary; the app's earliest-sample date ("Past 30 Days" grant?) |
+| Token leaked | Rotate: put the new value in `*_NEXT`, update the app or connector, then swap ([07](07-security-and-privacy.md#secret-rotation)) |

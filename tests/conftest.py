@@ -10,6 +10,7 @@ import os
 
 import psycopg
 import pytest
+from psycopg.conninfo import make_conninfo
 
 DEFAULT_URL = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
 # Children before parents, so one TRUNCATE needs no CASCADE.
@@ -41,3 +42,21 @@ def admin_url():
     except psycopg.OperationalError as exc:
         pytest.skip(f"no database at DATABASE_URL: {exc}")
     return url
+
+
+def login_url(admin_url: str, role: str) -> str:
+    """The roles are NOLOGIN in the migrations; hosted setup gives them a password, so do the same."""
+    password = f"{role}-test-password"
+    with psycopg.connect(admin_url, autocommit=True) as conn:
+        conn.execute(f"alter role {role} login password '{password}'")
+    return make_conninfo(admin_url, user=role, password=password)
+
+
+@pytest.fixture(scope="session")
+def writer_url(admin_url):
+    return login_url(admin_url, "ingest_writer")
+
+
+@pytest.fixture(scope="session")
+def reader_url(admin_url):
+    return login_url(admin_url, "mcp_reader")
