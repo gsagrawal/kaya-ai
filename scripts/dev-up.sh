@@ -25,6 +25,15 @@ need psql "install the PostgreSQL client tools, e.g. brew install libpq"
 need uv "https://docs.astral.sh/uv/"
 need curl "needed for the health checks"
 
+# Refuse to start on a port something else already holds: it could answer our readiness check by mistake.
+# This runs before any database work, so a refused start never changes passwords on a shared database.
+for port in "$ingest_port" "$mcp_port"; do
+  if (exec 3<>"/dev/tcp/$host/$port") 2>/dev/null; then
+    echo "port $port on $host is already in use (an earlier dev-up still running?)" >&2
+    exit 1
+  fi
+done
+
 # 1. Database -----------------------------------------------------------------------------------------------
 if [ -z "${ADMIN_DB_URL:-}" ]; then
   need docker "or set ADMIN_DB_URL to your own Postgres"
@@ -103,14 +112,6 @@ export USER_TZ="${USER_TZ:-Asia/Kolkata}"
 
 # 4. Services -------------------------------------------------------------------------------------------------
 # Each service gets only its own token and database login, never the other's or the owner's.
-# Refuse to start on a port something else already holds: it could answer our readiness check by mistake.
-for port in "$ingest_port" "$mcp_port"; do
-  if (exec 3<>"/dev/tcp/$host/$port") 2>/dev/null; then
-    echo "port $port on $host is already in use (an earlier dev-up still running?)" >&2
-    exit 1
-  fi
-done
-
 # Job control gives each service its own process group, so cleanup also stops uvicorn behind `uv run`.
 set -m
 pids=()
