@@ -81,6 +81,9 @@ def bad_envelopes(fixture):
         "not an object": b"[]",
         "number beyond float range": b'{"schema": "kaya.v1", "items": [{"qty": 1e999}]}',
         "NUL character": b'{"schema": "kaya.v1", "stream": "sleep", "items": [{"x": "a\\u0000b"}]}',
+        "NUL character as an object key": b'{"schema": "kaya.v1", "items": [{"a\\u0000": 1}]}',
+        "NUL in a UTF-16 body": '{"schema": "kaya.v1", "items": ["a\\u0000"]}'.encode("utf-16"),
+        "lone surrogate": b'{"schema": "kaya.v1", "stream": "workouts", "items": [{"x": "\\ud800"}]}',
         "nested too deep": b"[" * 200_000,
         "window from at the edge of the calendar": fixture("hourly")
         | {"window": {"from": "0001-01-01T00:00:00+05:00", "to": "2025-03-01T11:00:00+05:30"}},
@@ -106,3 +109,9 @@ def test_bad_envelopes_are_400_and_never_reach_the_database(unused_db_client, fi
         response = post(unused_db_client, body)
         assert (response.status_code, response.json()) == (400, {"error": "bad_request"}), name
     assert unused_db_client.db_calls == []
+
+
+def test_a_valid_surrogate_pair_is_kept():
+    from kaya.ingest.envelope import load_json
+
+    assert load_json(b'{"x": "\\ud83d\\ude00"}') == {"x": "\U0001f600"}
