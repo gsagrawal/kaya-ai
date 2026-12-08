@@ -2,6 +2,9 @@
 # Run the database tests on a throwaway local Postgres, without Docker or the Supabase CLI.
 # Needs Postgres server binaries (initdb, pg_ctl) on PATH or in /usr/lib/postgresql/*/bin.
 # Mirrors `supabase db reset`: empty database, migrations in order, then seed, then the tests.
+# With arguments, runs that command instead (DATABASE_URL is exported, and the database is marked
+# disposable so suites that write to it, like the ingest tests, accept it):
+#   supabase/tests/standalone.sh uv run pytest
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -36,4 +39,8 @@ psql_run -f "$here/support/supabase_roles.sql"
 for migration in "$supabase_dir"/migrations/*.sql; do psql_run -f "$migration"; done
 psql_run -f "$supabase_dir/seed/seed.sql"
 
-"$here/run.sh"
+if [ $# -gt 0 ]; then
+  KAYA_DB_IS_DISPOSABLE=1 "$@"
+else
+  "$here/run.sh"
+fi
