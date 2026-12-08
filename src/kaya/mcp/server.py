@@ -125,6 +125,16 @@ class KayaServer(FastMCP):
         if name not in TOOL_NAMES:  # never logged: the name would be caller-supplied text
             raise ToolError(ToolFailure("invalid_argument").to_json())
         try:
+            # One deadline for everything that waits on the database: connecting, the rate check, the
+            # tool's queries and the audit write. Nothing is returned if it expires.
+            async with asyncio.timeout(CALL_TIMEOUT_S):
+                return await self._run(name, arguments)
+        except TimeoutError:
+            log.error("call timed out")
+            raise ToolError(ToolFailure("internal").to_json()) from None
+
+    async def _run(self, name, arguments):
+        try:
             conn = await self.connect_db(self.config.db_url)
         except Exception as exc:
             log.error("database unavailable error=%s", type(exc).__name__)
@@ -145,10 +155,11 @@ class KayaServer(FastMCP):
                 if limited:
                     raise ToolError(ToolFailure("rate_limited").to_json())  # cheap, so not audited
                 try:
-                    async with asyncio.timeout(CALL_TIMEOUT_S), conn.transaction():
-                        await conn.execute(
-                            "select set_config('statement_timeout', %s, true)", (str(STATEMENT_TIMEOUT_MS),)
-                        )
+                    async with conn.transaction():
+                        # One snapshot for every read of the call, so a trend's buckets and its
+                        # comparison cannot straddle an ingest commit. Must precede the first query.
+                        await conn.execute("set transaction isolation level repeatable read")
+                        await _bound_statements(conn)
                         content = await super().call_tool(name, arguments)
                 except ToolError as error:
                     failure = _failure_from(error)
@@ -170,14 +181,21 @@ class KayaServer(FastMCP):
                 _current_call.reset(token)
 
 
+async def _bound_statements(conn: psycopg.AsyncConnection) -> None:
+    """Statement timeout for the current transaction only (pooler-safe)."""
+    await conn.execute("select set_config('statement_timeout', %s, true)", (str(STATEMENT_TIMEOUT_MS),))
+
+
 async def _calls_in_last_minute(conn: psycopg.AsyncConnection) -> int:
     async with conn.transaction():
+        await _bound_statements(conn)
         cur = await conn.execute("select api.calls_in_last_minute()")
         return (await cur.fetchone())[0]
 
 
 async def _audit(conn: psycopg.AsyncConnection, tool: str, call: Call, status: str, duration_ms: int) -> None:
     async with conn.transaction():
+        await _bound_statements(conn)
         await conn.execute(
             "select api.log_call(%s, %s, %s, %s, %s)",
             (tool, Jsonb(call.arguments), call.rows, duration_ms, status),

@@ -13,7 +13,7 @@ Status: proposed · Python (FastMCP) on Vercel Hobby per [ADR-005](10-decision-l
 | Unauthenticated behaviour | 401 for every request, including `tools/list`; no tool names are revealed |
 | Database access | role `mcp_reader`, `SELECT` on `api` views only |
 | Rate limit | 60 tool calls per minute |
-| Execution limits | 10 s per call; every query has a statement timeout of 5 s |
+| Execution limits | 10 s per call (connect, rate check, queries and audit together); one snapshot per call; every query has a statement timeout of 5 s |
 
 ## 2. Tool catalogue
 
