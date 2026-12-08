@@ -54,6 +54,7 @@ psql "$ADMIN_DB_URL" -X -q -c 'select 1' >/dev/null || { echo "cannot reach the 
 fresh_env=0
 if [ ! -f "$env_file" ]; then
   fresh_env=1
+  rm -f "$env_file.logins-done"  # new passwords are coming, so any earlier "done" marker is stale
   umask 077
   {
     echo "INGEST_TOKEN=$(scripts/new-token.sh)"
@@ -74,9 +75,9 @@ set +a
 # (a marker file is written after it commits); otherwise they are left alone, because the roles are shared by the whole Postgres cluster.
 logins_done="$env_file.logins-done"  # written only after the password transaction commits
 set_logins=$fresh_env
-[ "$fresh_env" = 1 ] && rm -f "$logins_done"
 [ -f "$logins_done" ] || set_logins=1
 if [ "$(psql "$ADMIN_DB_URL" -X -At -c "select to_regnamespace('health') is not null")" = f ]; then
+  rm -f "$logins_done"  # a new database has none of our passwords yet, even if an earlier run left a marker
   args=()
   for f in supabase/migrations/*.sql; do args+=(-f "$f"); done
   psql "$ADMIN_DB_URL" -X -q -v ON_ERROR_STOP=1 --single-transaction "${args[@]}" >/dev/null
