@@ -25,7 +25,7 @@ enum Keychain {
             return status == errSecSuccess || status == errSecItemNotFound
         }
         let data = Data(token.utf8)
-        let update = [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock]
+        let update: [String: Any] = [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock]
         let status = SecItemUpdate(base() as CFDictionary, update as CFDictionary)
         if status == errSecSuccess { return true }
         guard status == errSecItemNotFound else { return false }

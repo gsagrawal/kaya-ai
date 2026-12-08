@@ -46,11 +46,13 @@ final class AppModel: ObservableObject {
 
     func saveToken() {
         let trimmed = tokenDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        // There is no "clear token" action: a blank entry must never delete the working token.
+        guard !trimmed.isEmpty else { message = "Enter a token first."; return }
         guard Keychain.setToken(trimmed) else {
             message = "Could not save the token (Keychain error). The previous token, if any, is unchanged."
             return  // keep what was typed so it does not have to be entered again
         }
-        tokenSaved = !trimmed.isEmpty
+        tokenSaved = true
         tokenDraft = ""
     }
 
