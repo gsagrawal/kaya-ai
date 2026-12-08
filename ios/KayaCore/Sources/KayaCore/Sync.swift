@@ -80,6 +80,8 @@ public actor SyncEngine {
             } catch SourceError.deviceLocked {
                 return record(source, .waitingForUnlock, error: nil)  // waiting is not a failure
             } catch {
+                // A read cut short by cancellation is not a read failure.
+                if Task.isCancelled || error is CancellationError { return .failed(code: "cancelled") }
                 return record(source, .failed(code: "read"), error: "read")
             }
             if page.items.isEmpty { break }

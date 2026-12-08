@@ -124,6 +124,14 @@ final class SyncEngineTests: XCTestCase {
         XCTAssertNil(store.read { $0.lastError["workouts"] })
     }
 
+    func testAReadCutShortByCancellationIsNotARecordedFailure() async {
+        let s = FakeSource()
+        s.error = CancellationError()
+        let result = await engine.run(s)
+        XCTAssertEqual(result, .failed(code: "cancelled"))
+        XCTAssertNil(store.read { $0.lastError["workouts"] })
+    }
+
     func testACheckpointThatCannotBeStoredStopsTheSourceAndIsNotReportedAsSynced() async {
         let missing = FileManager.default.temporaryDirectory.appendingPathComponent("missing-\(UUID().uuidString)/state.json")
         let broken = StateStore(url: missing)  // its folder does not exist, so every write fails

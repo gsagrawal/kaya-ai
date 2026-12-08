@@ -10,6 +10,7 @@ final class AppModel: ObservableObject {
     @Published var tokenDraft = ""
     @Published private(set) var tokenSaved = Keychain.token() != nil
     @Published private(set) var busy = false
+    private var rerunRequested = false
     @Published private(set) var summary: [Row] = []
     @Published private(set) var visibility: [Visible] = []
     @Published private(set) var backgroundDelivery: Bool?
@@ -62,15 +63,24 @@ final class AppModel: ObservableObject {
 
     /// Trailing 3 days of hourly data plus every anchored stream.
     func sync(trigger: String = "manual") async {
-        guard !busy else { return }
+        if busy {
+            // Another sync is running. Ask it to go round once more, so this trigger's change is not lost, and
+            // wait for it: background tasks and observer callbacks must not report "done" while work is running.
+            rerunRequested = true
+            while busy && !Task.isCancelled { try? await Task.sleep(nanoseconds: 500_000_000) }
+            return
+        }
         guard let engine = makeEngine() else { return message = "Enter the server URL and token first." }
         busy = true; defer { busy = false; refresh() }
-        let zone = TimeZone.current
-        let window = HourlyWindow.trailing(days: 3, now: Date(), in: zone)
-        var sources: [StreamSource] = [HourlySource(health: health, window: window, zone: zone)]
-        sources += anchoredSources(zone)
-        let results = await engine.run(sources)
-        message = results.values.contains(.unauthorized) ? "Token rejected: enter a new token." : nil
+        repeat {
+            rerunRequested = false
+            let zone = TimeZone.current
+            let window = HourlyWindow.trailing(days: 3, now: Date(), in: zone)
+            var sources: [StreamSource] = [HourlySource(health: health, window: window, zone: zone)]
+            sources += anchoredSources(zone)
+            let results = await engine.run(sources)
+            message = results.values.contains(.unauthorized) ? "Token rejected: enter a new token." : nil
+        } while rerunRequested && !Task.isCancelled
     }
 
     /// Re-reads 90 days of hourly data, oldest window first, one request per window.
@@ -89,6 +99,7 @@ final class AppModel: ObservableObject {
             case .unauthorized: message = "Token rejected: enter a new token."; return
             case .retryLater: missed += 1; paused = true
             case .failed, .waitingForUnlock: missed += 1
+            case .synced(_, let rejected) where rejected > 0: missed += 1  // the server skips the window replacement
             case .synced, .nothingNew: break
             }
         }
@@ -96,15 +107,19 @@ final class AppModel: ObservableObject {
         if results.values.contains(.unauthorized) {
             message = "Token rejected: enter a new token."
         } else if missed > 0 {
-            message = "Backfill incomplete: \(missed) of \(windows.count) windows were not sent. Run it again."
+            message = "Backfill incomplete: \(missed) of \(windows.count) windows were not fully applied. Run it again."
         } else {
             message = nil
         }
     }
 
     func resetAnchors() {
-        try? store.update { $0.anchors = [:] }
-        message = "Anchors cleared: the next sync re-reads everything (safe, the server deduplicates)."
+        do {
+            try store.update { $0.anchors = [:] }
+            message = "Anchors cleared: the next sync re-reads everything (safe, the server deduplicates)."
+        } catch {
+            message = "Could not clear the anchors (storage error): the next sync will not re-read everything."
+        }
         refresh()
     }
 
