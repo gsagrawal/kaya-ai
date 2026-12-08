@@ -298,7 +298,8 @@ def _register_tools(mcp: FastMCP) -> None:
     @tool(
         "Blood pressure readings (mmHg) in time order with a reference category each (normal, elevated, "
         "stage_1, stage_2, crisis), plus the count and average over the whole range. Descriptive only, not "
-        "medical advice. At most 200 readings."
+        "medical advice. At most 200 readings. Unlike other tools, start_date and end_date match each "
+        "reading's own recorded local date (the UTC offset the phone saved), not the server time zone."
     )
     async def get_blood_pressure(start_date: StartDate = None, end_date: EndDate = None) -> str:
         call = _current_call.get()
