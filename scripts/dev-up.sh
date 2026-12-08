@@ -125,17 +125,23 @@ pids+=($!)
 # Ready means the expected answer from OUR process: ingest answers /health with 200, and the MCP server answers
 # 401 to a request without a token (it has no /health route). If a child exits (for example because another
 # program already holds its port), stop instead of trusting whatever answers there.
-wait_for() { # wait_for <pid> <url> <expected-status>
+all_alive() { # every launched service must still be running, not just the one being waited for
+  for pid in "${pids[@]}"; do
+    kill -0 "$pid" 2>/dev/null || { echo "a service exited during startup; is a port already in use?" >&2; return 1; }
+  done
+}
+wait_for() { # wait_for <url> <expected-status>
   for _ in $(seq 1 30); do
-    kill -0 "$1" 2>/dev/null || { echo "service for $2 exited; is the port already in use?" >&2; exit 1; }
-    [ "$(curl -s -o /dev/null -w '%{http_code}' "$2")" = "$3" ] && return 0
+    all_alive || exit 1
+    [ "$(curl -s -o /dev/null -w '%{http_code}' "$1")" = "$2" ] && return 0
     sleep 1
   done
-  echo "service did not start: $2" >&2
+  echo "service did not start: $1" >&2
   exit 1
 }
-wait_for "${pids[0]}" "http://$host:$ingest_port/health" 200
-wait_for "${pids[1]}" "http://$host:$mcp_port/mcp" 401
+wait_for "http://$host:$ingest_port/health" 200
+wait_for "http://$host:$mcp_port/mcp" 401
+all_alive || exit 1
 
 if [ "$smoke" = 1 ]; then
   INGEST_URL="http://$host:$ingest_port" MCP_URL="http://$host:$mcp_port/mcp" \
