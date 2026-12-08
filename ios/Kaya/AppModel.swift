@@ -1,0 +1,126 @@
+import Foundation
+import HealthKit
+import KayaCore
+import SwiftUI
+
+/// Wires the core engine to HealthKit and the UI. All state shown on screen is counts, dates and fixed codes.
+@MainActor
+final class AppModel: ObservableObject {
+    @Published var serverURL: String { didSet { UserDefaults.standard.set(serverURL, forKey: "serverURL") } }
+    @Published var tokenDraft = ""
+    @Published private(set) var tokenSaved = Keychain.token() != nil
+    @Published private(set) var busy = false
+    @Published private(set) var summary: [Row] = []
+    @Published private(set) var visibility: [Visible] = []
+    @Published private(set) var backgroundDelivery: Bool?
+    @Published private(set) var message: String?
+
+    struct Row: Identifiable { let id: String; let lastSuccess: Date?; let sentToday: Int; let error: String? }
+    struct Visible: Identifiable { let id: String; let count: Int; let earliest: Date? }
+
+    private let health = HealthStore()
+    let store: StateStore
+    private let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+
+    init() {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        store = StateStore(url: support.appendingPathComponent("sync-state.json"))
+        serverURL = UserDefaults.standard.string(forKey: "serverURL") ?? ""
+        refresh()
+    }
+
+    // MARK: Signing expiry (free Personal Team profiles last 7 days)
+
+    var daysUntilExpiry: Int {
+        let age = Calendar.current.dateComponents([.day], from: store.read { $0.installDate }, to: Date()).day ?? 0
+        return 7 - age
+    }
+    var expiryWarning: Bool { daysUntilExpiry <= 2 }
+
+    // MARK: Actions
+
+    func saveToken() {
+        tokenSaved = Keychain.setToken(tokenDraft.trimmingCharacters(in: .whitespacesAndNewlines)) && !tokenDraft.isEmpty
+        tokenDraft = ""
+    }
+
+    func start() async {
+        try? await health.requestAuthorization()
+        backgroundDelivery = await health.enableBackgroundDelivery { [weak self] in
+            Task { @MainActor in await self?.sync(trigger: "observer") }
+        }
+        await sync(trigger: "launch")
+        await loadVisibility()
+    }
+
+    /// Trailing 3 days of hourly data plus every anchored stream.
+    func sync(trigger: String = "manual") async {
+        guard !busy else { return }
+        guard let engine = makeEngine() else { return message = "Enter the server URL and token first." }
+        busy = true; defer { busy = false; refresh() }
+        let zone = TimeZone.current
+        let window = HourlyWindow.trailing(days: 3, now: Date(), in: zone)
+        var sources: [StreamSource] = [HourlySource(health: health, window: window, zone: zone)]
+        sources += anchoredSources(zone)
+        let results = await engine.run(sources)
+        message = results.values.contains(.unauthorized) ? "Token rejected: enter a new token." : nil
+    }
+
+    /// Re-reads 90 days of hourly data, oldest window first, one request per window.
+    func backfill() async {
+        guard !busy else { return }
+        guard let engine = makeEngine() else { return message = "Enter the server URL and token first." }
+        busy = true; defer { busy = false; refresh() }
+        let zone = TimeZone.current
+        for window in HourlyWindow.backfill(totalDays: 90, now: Date(), in: zone) {
+            let result = await engine.run(HourlySource(health: health, window: window, zone: zone))
+            if result == .unauthorized { message = "Token rejected: enter a new token."; return }
+        }
+        let results = await engine.run(anchoredSources(zone))
+        message = results.values.contains(.unauthorized) ? "Token rejected: enter a new token." : nil
+    }
+
+    func resetAnchors() {
+        try? store.update { $0.anchors = [:] }
+        message = "Anchors cleared: the next sync re-reads everything (safe, the server deduplicates)."
+        refresh()
+    }
+
+    func loadVisibility() async {
+        let types: [(String, HKSampleType)] = [
+            ("steps", HKQuantityType(.stepCount)), ("heart rate", HKQuantityType(.heartRate)),
+            ("workouts", HKObjectType.workoutType()), ("sleep", HKCategoryType(.sleepAnalysis)),
+            ("weight", HKQuantityType(.bodyMass)), ("blood pressure", HKCorrelationType(.bloodPressure)),
+        ]
+        var rows: [Visible] = []
+        for (name, type) in types {
+            let v = await health.visibility(of: type)
+            rows.append(Visible(id: name, count: v.count, earliest: v.earliest))
+        }
+        visibility = rows
+    }
+
+    // MARK: Plumbing
+
+    private func anchoredSources(_ zone: TimeZone) -> [StreamSource] {
+        [WorkoutSource(health: health, zone: zone), SleepSource(health: health, zone: zone),
+         BloodPressureSource(health: health, zone: zone)] + QuantitySource.all(health: health, zone: zone)
+    }
+
+    private func makeEngine() -> SyncEngine? {
+        guard let url = URL(string: serverURL.trimmingCharacters(in: .whitespaces)), url.host != nil,
+            Keychain.token() != nil
+        else { return nil }
+        let transport = HTTPTransport(baseURL: url, token: { Keychain.token() })
+        return SyncEngine(store: store, transport: transport, appVersion: appVersion)
+    }
+
+    private func refresh() {
+        let state = store.read { $0 }
+        let keys = Set(state.lastSuccess.keys).union(state.lastError.keys).union(state.itemsSentToday.keys)
+        summary = keys.sorted().map {
+            Row(id: $0, lastSuccess: state.lastSuccess[$0], sentToday: state.itemsSentToday[$0] ?? 0, error: state.lastError[$0])
+        }
+    }
+}

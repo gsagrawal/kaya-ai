@@ -34,3 +34,7 @@ ios/Config.xcconfig
 xcuserdata/
 DerivedData/
 *.xcuserstate
+
+# Swift build output
+ios/KayaCore/.build/
+.swiftpm/

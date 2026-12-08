@@ -1,0 +1,55 @@
+import Foundation
+import HealthKit
+import KayaCore
+
+/// Hourly buckets aligned to local midnight. `HKStatisticsCollectionQuery` merges iPhone and Watch the way
+/// the Health app does, so nothing is double counted (spike S5 checks this against the Health app).
+struct HourlySource: StreamSource {
+    let stream = StreamKind.hourly
+    let key = "hourly"
+    let health: HealthStore
+    let window: Window
+    let zone: TimeZone
+
+    private static let sums: [(HourlyMetric, HKQuantityTypeIdentifier, HKUnit)] = [
+        (.steps, .stepCount, .count()),
+        (.activeEnergy, .activeEnergyBurned, .kilocalorie()),
+        (.basalEnergy, .basalEnergyBurned, .kilocalorie()),
+    ]
+
+    func page(after anchor: Data?, limit: Int) async throws -> SourcePage {
+        var items: [Item] = []
+        for (metric, id, unit) in Self.sums {
+            let stats = try await collect(HKQuantityType(id), options: .cumulativeSum)
+            for s in stats {
+                guard let sum = s.sumQuantity()?.doubleValue(for: unit) else { continue }
+                items.append(.hourlySum(metric: metric, start: Timestamp(s.startDate, in: zone), quantity: sum))
+            }
+        }
+        let bpm = HKUnit.count().unitDivided(by: .minute())
+        let heart = try await collect(HKQuantityType(.heartRate), options: [.discreteMin, .discreteAverage, .discreteMax])
+        for s in heart {
+            guard let lo = s.minimumQuantity()?.doubleValue(for: bpm), let avg = s.averageQuantity()?.doubleValue(for: bpm),
+                let hi = s.maximumQuantity()?.doubleValue(for: bpm)
+            else { continue }
+            items.append(.hourlyHeartRate(start: Timestamp(s.startDate, in: zone), min: lo, avg: avg, max: hi))
+        }
+        // The server needs the whole window in one request (window-replace), so there is no paging here.
+        return SourcePage(items: items, window: window)
+    }
+
+    private func collect(_ type: HKQuantityType, options: HKStatisticsOptions) async throws -> [HKStatistics] {
+        try await withCheckedThrowingContinuation { continuation in
+            let query = HKStatisticsCollectionQuery(
+                quantityType: type, quantitySamplePredicate: nil, options: options,
+                anchorDate: window.from.date, intervalComponents: DateComponents(hour: 1))
+            query.initialResultsHandler = { _, collection, error in
+                if let error { return continuation.resume(throwing: sourceError(error)) }
+                var all: [HKStatistics] = []
+                collection?.enumerateStatistics(from: window.from.date, to: window.to.date) { all.append($0) }
+                continuation.resume(returning: all)
+            }
+            health.store.execute(query)
+        }
+    }
+}
