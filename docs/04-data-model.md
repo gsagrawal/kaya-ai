@@ -44,7 +44,7 @@ Status: proposed · Specified as tables, keys and rules rather than SQL, to be t
 | metric | enum | `steps`, `active_energy`, `basal_energy`, `heart_rate` |
 | bucket_start | timestamptz | start of the hour, UTC |
 | tz_offset_min | smallint | offset in effect at that time |
-| local_date | date | derived at ingest from bucket_start and offset |
+| local_date | date | generated column: bucket_start plus offset (never written; [ADR-013](10-decision-log.md#adr-013--database-implementation-choices-that-refine-doc-04)) |
 | qty | numeric, null | cumulative metrics: steps (count), energy (kcal) |
 | min_val, avg_val, max_val | numeric, null | `heart_rate` (bpm) |
 | is_deleted | boolean | set by window-replace or deletion |
@@ -170,7 +170,7 @@ All views exclude rows with `is_deleted = true`.
 | `postgres` / migration owner | create objects, run migrations | – (used only from the CLI, never by the services) |
 | `ingest_writer` | INSERT and UPDATE on `health` tables; SELECT where needed for upserts | DELETE, anything on `api`, DDL |
 | `purge_job` | DELETE expired rows from `raw_payload` and `mcp_audit` | everything else |
-| `mcp_reader` | SELECT on `api` views; INSERT on `mcp_audit` | any SELECT on `health.*`, any other write |
+| `mcp_reader` | SELECT on `api` views; append audit rows by calling `api.log_call(...)` | naming any `health` object (no schema USAGE), any other write ([ADR-013](10-decision-log.md#adr-013--database-implementation-choices-that-refine-doc-04)) |
 | `anon`, `authenticated` | nothing | everything; `health` and `api` are not in the exposed schemas |
 
 ## 6. Row-level security
@@ -179,8 +179,8 @@ RLS is **enabled and forced** on every table in `health`, including for the tabl
 
 | Table group | Policy |
 |---|---|
-| sample tables, `ingest_batch`, `raw_payload` | one policy for `ingest_writer` allowing INSERT and UPDATE; no policy for any other role, so all others see zero rows |
-| `mcp_audit` | INSERT policy for `mcp_reader`; SELECT only for the owner |
+| sample tables, `ingest_batch`, `raw_payload` | SELECT, INSERT and UPDATE policies for `ingest_writer` (INSERT only on `raw_payload`); no policy for any other role, so all others see zero rows |
+| `mcp_audit` | written by `api.log_call` (runs as the owner); SELECT only for the owner; `purge_job` may delete rows past retention |
 | views | created with `security_invoker`; the read for `mcp_reader` is granted through a dedicated SELECT policy on the base tables, which `mcp_reader` can reach only through the views |
 
 This is a single-user dataset, so there is no `user_id` column; RLS enforces **which role** can do what, not which user. A second user would need a user key on every table and is out of scope (Q15).
