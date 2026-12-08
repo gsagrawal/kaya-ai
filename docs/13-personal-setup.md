@@ -151,6 +151,10 @@ The same code runs locally, which is the quickest way to see the flow or debug i
 supabase/tests/standalone.sh uv run pytest tests/e2e   # phone payloads in, Claude tools out, real roles and views
 ```
 
+To start the whole backend on your own machine with one command (Postgres in Docker, migrations, ingest on 8101,
+MCP on 8102, tokens kept in the git-ignored `.env.local-dev`), run `scripts/dev-up.sh`; add `--smoke` to also write
+the invented fixture rows and check both services.
+
 To run the services by hand against a local Supabase stack, apply the migrations, run `supabase/setup_logins.sql`
 as above, set the env vars from `.env.example`, then `uv run uvicorn apps.ingest.index:app --port 8101` and
 `uv run uvicorn apps.mcp.index:app --port 8102`, and point `scripts/smoke.sh` at them. To try the connector against
