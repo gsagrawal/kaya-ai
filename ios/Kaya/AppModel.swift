@@ -68,19 +68,26 @@ final class AppModel: ObservableObject {
             // wait for it: background tasks and observer callbacks must not report "done" while work is running.
             rerunRequested = true
             while busy && !Task.isCancelled { try? await Task.sleep(nanoseconds: 500_000_000) }
+            // If the running sync ended (cancelled, or a backfill) without taking the request, run the pass here.
+            if rerunRequested && !Task.isCancelled { await sync(trigger: trigger) }
             return
         }
         guard let engine = makeEngine() else { return message = "Enter the server URL and token first." }
         busy = true; defer { busy = false; refresh() }
         repeat {
             rerunRequested = false
-            let zone = TimeZone.current
-            let window = HourlyWindow.trailing(days: 3, now: Date(), in: zone)
-            var sources: [StreamSource] = [HourlySource(health: health, window: window, zone: zone)]
-            sources += anchoredSources(zone)
-            let results = await engine.run(sources)
-            message = results.values.contains(.unauthorized) ? "Token rejected: enter a new token." : nil
+            await syncPass(engine)
         } while rerunRequested && !Task.isCancelled
+    }
+
+    /// One pass: trailing 3 days of hourly data plus every anchored stream.
+    private func syncPass(_ engine: SyncEngine) async {
+        let zone = TimeZone.current
+        let window = HourlyWindow.trailing(days: 3, now: Date(), in: zone)
+        var sources: [StreamSource] = [HourlySource(health: health, window: window, zone: zone)]
+        sources += anchoredSources(zone)
+        let results = await engine.run(sources)
+        message = results.values.contains(.unauthorized) ? "Token rejected: enter a new token." : nil
     }
 
     /// Re-reads 90 days of hourly data, oldest window first, one request per window.
@@ -110,6 +117,13 @@ final class AppModel: ObservableObject {
             message = "Backfill incomplete: \(missed) of \(windows.count) windows were not fully applied. Run it again."
         } else {
             message = nil
+        }
+        // A trigger that arrived during the backfill asked for one more pass; do it before releasing busy.
+        if rerunRequested && !Task.isCancelled {
+            rerunRequested = false
+            let note = message
+            await syncPass(engine)
+            if missed > 0 && message == nil { message = note }  // keep the "incomplete" notice the pass would clear
         }
     }
 
