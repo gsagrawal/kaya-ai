@@ -6,7 +6,6 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
-from psycopg.conninfo import make_conninfo
 from starlette.testclient import TestClient
 
 from kaya.mcp.server import create_app
@@ -14,7 +13,6 @@ from kaya.mcp.settings import Settings
 from tests.conftest import wipe
 
 TOKEN = "mcp-test-token-" + "z" * 40
-READER_PASSWORD = "mcp-reader-test"
 SEED = Path(__file__).resolve().parents[2] / "supabase" / "seed" / "seed.sql"
 HEADERS = {
     "Authorization": f"Bearer {TOKEN}",
@@ -22,14 +20,6 @@ HEADERS = {
     "Content-Type": "application/json",
 }
 SEED_RANGE = {"start_date": "2025-03-01", "end_date": "2025-03-07"}
-
-
-@pytest.fixture(scope="session")
-def reader_url(admin_url):
-    """mcp_reader is NOLOGIN in the migrations; hosted setup gives it a password, so do the same."""
-    with psycopg.connect(admin_url, autocommit=True) as conn:
-        conn.execute(f"alter role mcp_reader login password '{READER_PASSWORD}'")
-    return make_conninfo(admin_url, user="mcp_reader", password=READER_PASSWORD)
 
 
 @pytest.fixture
