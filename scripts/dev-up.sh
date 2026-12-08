@@ -60,14 +60,18 @@ set +a
 
 # 3. Migrations and logins, only on a fresh database ----------------------------------------------------------
 # All migrations run in ONE transaction, so an interrupted first run leaves nothing behind and the "health
-# schema exists" check below can only mean "fully migrated". The logins are (re)set only when the schema is new
-# or the secrets file is new, because the roles are shared by the whole Postgres cluster.
+# schema exists" check below can only mean "fully migrated". The logins are (re)set only when the schema is new,
+# the secrets file is new, or the roles are not both login-enabled yet (an interrupted earlier run); otherwise
+# they are left alone, because the roles are shared by the whole Postgres cluster.
 set_logins=$fresh_env
 if [ "$(psql "$ADMIN_DB_URL" -X -At -c "select to_regnamespace('health') is not null")" = f ]; then
   args=()
   for f in supabase/migrations/*.sql; do args+=(-f "$f"); done
   psql "$ADMIN_DB_URL" -X -q -v ON_ERROR_STOP=1 --single-transaction "${args[@]}" >/dev/null
   echo "migrations applied"
+  set_logins=1
+fi
+if [ "$(psql "$ADMIN_DB_URL" -X -At -c "select count(*) from pg_roles where rolcanlogin and rolname in ('ingest_writer','mcp_reader')")" != 2 ]; then
   set_logins=1
 fi
 if [ "$set_logins" = 1 ]; then
@@ -79,14 +83,15 @@ fi
 # written in the query string (?user=...&password=...) is dropped, since libpq would prefer it over ours.
 swap_user() { python3 -c '
 import sys
-from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 u = urlsplit(sys.argv[1])
 host = u.hostname or ""
 if ":" in host:  # an IPv6 literal needs its brackets back
     host = f"[{host}]"
 password = quote(sys.argv[3], safe="")
 netloc = f"{sys.argv[2]}:{password}@{host}" + (f":{u.port}" if u.port else "")
-query = urlencode([(k, v) for k, v in parse_qsl(u.query) if k not in ("user", "password")])
+# Keep every other parameter byte for byte: libpq reads %20 as a space but a "+" literally.
+query = "&".join(p for p in u.query.split("&") if p and unquote(p.split("=", 1)[0]) not in ("user", "password"))
 print(urlunsplit((u.scheme, netloc, u.path, query, u.fragment)))' "$ADMIN_DB_URL" "$1" "$2"; }
 INGEST_DB_URL="$(swap_user ingest_writer "$INGEST_DB_PW")"
 MCP_DB_URL="$(swap_user mcp_reader "$MCP_DB_PW")"
@@ -110,10 +115,10 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-env -u ADMIN_DB_URL -u MCP_TOKEN -u MCP_DB_URL INGEST_DB_URL="$INGEST_DB_URL" \
+env -u ADMIN_DB_URL -u MCP_TOKEN -u MCP_DB_URL -u INGEST_DB_PW -u MCP_DB_PW INGEST_DB_URL="$INGEST_DB_URL" \
   uv run uvicorn apps.ingest.index:app --host "$host" --port "$ingest_port" --log-level warning &
 pids+=($!)
-env -u ADMIN_DB_URL -u INGEST_TOKEN -u INGEST_DB_URL MCP_DB_URL="$MCP_DB_URL" \
+env -u ADMIN_DB_URL -u INGEST_TOKEN -u INGEST_DB_URL -u INGEST_DB_PW -u MCP_DB_PW MCP_DB_URL="$MCP_DB_URL" \
   uv run uvicorn apps.mcp.index:app --host "$host" --port "$mcp_port" --log-level warning &
 pids+=($!)
 

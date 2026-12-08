@@ -44,7 +44,8 @@ scripts/new-token.sh   # database password for mcp_reader
    from the dashboard (Connect → Direct or Session pooler) as `ADMIN_DB_URL`:
 
    ```bash
-   psql "$ADMIN_DB_URL" -v ingest_pw='<ingest password>' -v mcp_pw='<mcp password>' -f supabase/setup_logins.sql
+   psql "$ADMIN_DB_URL" -v ON_ERROR_STOP=1 --single-transaction -v ingest_pw='<ingest password>' -v mcp_pw='<mcp password>' \
+        -f supabase/setup_logins.sql
    ```
 4. Build the two service connection strings from the dashboard's **Transaction pooler** string (port 6543):
    replace its user and password with `ingest_writer.<project-ref>` and the ingest password for `INGEST_DB_URL`, and
