@@ -17,7 +17,7 @@ Status: proposed · Python (FastMCP) on Vercel Hobby per [ADR-005](10-decision-l
 
 ## 2. Tool catalogue
 
-All tools are read-only and idempotent. Every tool is annotated `readOnlyHint: true` and `openWorldHint: false`. Dates are **local calendar dates** (`YYYY-MM-DD`) in the configured user time zone unless stated. Maximum range per call is 92 days; larger ranges are rejected with an instruction to page or use `granularity`.
+All tools are read-only and idempotent. Every tool is annotated `readOnlyHint: true` and `openWorldHint: false`. Dates are **local calendar dates** (`YYYY-MM-DD`). Every record is matched by the local date stored with it, which is the date at the UTC offset the phone recorded; the configured `USER_TZ` formats timestamps and sets today's date (the default `end_date`). Maximum range per call is 92 days; larger ranges are rejected with an instruction to page or use `granularity`.
 
 | # | Tool | Purpose | Arguments | Returns |
 |---|---|---|---|---|
@@ -27,7 +27,7 @@ All tools are read-only and idempotent. Every tool is annotated `readOnlyHint: t
 | 4 | `get_workout` | One workout in full | `workout_id` | the same fields for a single workout |
 | 5 | `get_sleep` | Nightly sleep | `start_date`, `end_date` | per night: sleep_start, sleep_end, total/core/deep/rem/awake/in_bed hours |
 | 6 | `get_body_measurements` | Weight, body fat, waist, VO2 max | `start_date`, `end_date`, optional `kinds[]` (enum) | time-ordered measurements with units |
-| 7 | `get_blood_pressure` | Readings and averages | `start_date`, `end_date` | readings (systolic, diastolic, time), range average, count; reference-category label per reading. `start_date` and `end_date` select readings by each reading's own local date, which is the date at the UTC offset the phone recorded with it (not the configured `USER_TZ`, which formats timestamps and sets today's date, so the default `end_date`). `count` and the averages always cover the whole requested period, named by `summary_range` (`[start, end]`). When the readings are trimmed (200-row cap or the size cap, oldest dropped first), `_meta.range` shrinks to the dates of the readings returned while `summary_range` stays the requested period |
+| 7 | `get_blood_pressure` | Readings and averages | `start_date`, `end_date` | readings (systolic, diastolic, time), range average, count; reference-category label per reading. `count` and the averages always cover the whole requested period, named by `summary_range` (`[start, end]`). When the readings are trimmed (200-row cap or the size cap, oldest dropped first), `_meta.range` shrinks to the dates of the readings returned while `summary_range` stays the requested period |
 | 8 | `get_metric_trend` | Aggregated series and comparison | `metric` (enum), `start_date`, `end_date`, `granularity` (`day`, `week`, `month`), optional `compare_to_previous` (bool) | per bucket: min, avg, max, count; if requested, the same for the preceding equal-length period and the percent change |
 
 `metric` enum for tool 8: `steps`, `active_kcal`, `basal_kcal`, `total_kcal`, `heart_rate_avg`, `resting_hr`, `sleep_total_h`, `weight_kg`, `body_fat_pct`, `waist_cm`, `vo2_max`, `workout_minutes`.
