@@ -20,6 +20,7 @@ struct HourlySource: StreamSource {
     func page(after anchor: Data?, limit: Int) async throws -> SourcePage {
         var items: [Item] = []
         for (metric, id, unit) in Self.sums {
+            try Task.checkCancellation()
             let stats = try await collect(HKQuantityType(id), options: .cumulativeSum)
             for s in stats {
                 guard let sum = s.sumQuantity()?.doubleValue(for: unit) else { continue }
@@ -27,6 +28,7 @@ struct HourlySource: StreamSource {
             }
         }
         let bpm = HKUnit.count().unitDivided(by: .minute())
+        try Task.checkCancellation()
         let heart = try await collect(HKQuantityType(.heartRate), options: [.discreteMin, .discreteAverage, .discreteMax])
         for s in heart {
             guard let lo = s.minimumQuantity()?.doubleValue(for: bpm), let avg = s.averageQuantity()?.doubleValue(for: bpm),
@@ -46,7 +48,10 @@ struct HourlySource: StreamSource {
             query.initialResultsHandler = { _, collection, error in
                 if let error { return continuation.resume(throwing: sourceError(error)) }
                 var all: [HKStatistics] = []
-                collection?.enumerateStatistics(from: window.from.date, to: window.to.date) { all.append($0) }
+                // HealthKit also returns the bucket that starts exactly at `to`; the server rejects it.
+                collection?.enumerateStatistics(from: window.from.date, to: window.to.date) { stat, _ in
+                    if stat.startDate >= window.from.date && stat.startDate < window.to.date { all.append(stat) }
+                }
                 continuation.resume(returning: all)
             }
             health.store.execute(query)

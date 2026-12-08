@@ -28,14 +28,16 @@ final class HealthStore: @unchecked Sendable {
 
     /// Hourly delivery on every type, so HealthKit can wake the app. Reports whether it was accepted;
     /// on a free Personal Team this may fail (spike S1), in which case the app syncs on launch only.
-    func enableBackgroundDelivery(onChange: @escaping @Sendable () -> Void) async -> Bool {
+    /// `onChange` receives the observer's completion handler and must call it once the work is finished:
+    /// until then iOS keeps the app running, and calling it early lets iOS suspend the app mid-sync.
+    func enableBackgroundDelivery(onChange: @escaping @Sendable (_ done: @escaping @Sendable () -> Void) -> Void) async -> Bool {
         var enabled = true
         for type in Self.readTypes {
             do {
                 try await store.enableBackgroundDelivery(for: type, frequency: .hourly)
                 let observer = HKObserverQuery(sampleType: type as! HKSampleType, predicate: nil) { _, done, error in
-                    if error == nil { onChange() }
-                    done()
+                    let finish = Completion(done)
+                    if error == nil { onChange { finish.call() } } else { finish.call() }
                 }
                 store.execute(observer)
             } catch {
@@ -57,6 +59,12 @@ final class HealthStore: @unchecked Sendable {
             store.execute(query)
         }
     }
+}
+
+/// HealthKit's completion handler is not Sendable, but it is safe to call once from any thread.
+private struct Completion: @unchecked Sendable {
+    let call: () -> Void
+    init(_ call: @escaping () -> Void) { self.call = call }
 }
 
 /// Maps HealthKit's "protected data unavailable" error to the engine's non-error state.

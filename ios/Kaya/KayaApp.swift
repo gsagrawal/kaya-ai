@@ -3,7 +3,7 @@ import SwiftUI
 
 @main
 struct KayaApp: App {
-    @StateObject private var model = AppModel()
+    @StateObject private var model = AppModel.shared
     @Environment(\.scenePhase) private var phase
 
     /// Must match BGTaskSchedulerPermittedIdentifiers in Info.plist ($(PRODUCT_BUNDLE_IDENTIFIER).refresh).
@@ -41,8 +41,8 @@ struct KayaApp: App {
     private static func handle(_ task: BGAppRefreshTask) {
         scheduleRefresh()  // always queue the next one first
         let work = Task { @MainActor in
-            await AppModel().sync(trigger: "background")
-            task.setTaskCompleted(success: true)
+            await AppModel.shared.sync(trigger: "background")  // the same model as the screen: one state, one busy flag
+            task.setTaskCompleted(success: !Task.isCancelled)
         }
         task.expirationHandler = { work.cancel() }
     }

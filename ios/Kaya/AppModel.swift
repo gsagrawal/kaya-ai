@@ -18,6 +18,9 @@ final class AppModel: ObservableObject {
     struct Row: Identifiable { let id: String; let lastSuccess: Date?; let sentToday: Int; let error: String? }
     struct Visible: Identifiable { let id: String; let count: Int; let earliest: Date? }
 
+    /// One model, so one StateStore and one busy flag for every trigger (foreground, observer, background).
+    static let shared = AppModel()
+
     private let health = HealthStore()
     let store: StateStore
     private let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
@@ -47,8 +50,11 @@ final class AppModel: ObservableObject {
 
     func start() async {
         try? await health.requestAuthorization()
-        backgroundDelivery = await health.enableBackgroundDelivery { [weak self] in
-            Task { @MainActor in await self?.sync(trigger: "observer") }
+        backgroundDelivery = await health.enableBackgroundDelivery { [weak self] done in
+            Task { @MainActor in
+                await self?.sync(trigger: "observer")
+                done()  // only now may iOS suspend the app
+            }
         }
         await sync(trigger: "launch")
         await loadVisibility()
@@ -73,12 +79,27 @@ final class AppModel: ObservableObject {
         guard let engine = makeEngine() else { return message = "Enter the server URL and token first." }
         busy = true; defer { busy = false; refresh() }
         let zone = TimeZone.current
-        for window in HourlyWindow.backfill(totalDays: 90, now: Date(), in: zone) {
+        let windows = HourlyWindow.backfill(totalDays: 90, now: Date(), in: zone)
+        var missed = 0
+        var paused = false  // the server asked us to wait: do not send further windows now
+        for window in windows {
+            if paused { missed += 1; continue }
             let result = await engine.run(HourlySource(health: health, window: window, zone: zone))
-            if result == .unauthorized { message = "Token rejected: enter a new token."; return }
+            switch result {
+            case .unauthorized: message = "Token rejected: enter a new token."; return
+            case .retryLater: missed += 1; paused = true
+            case .failed, .waitingForUnlock: missed += 1
+            case .synced, .nothingNew: break
+            }
         }
         let results = await engine.run(anchoredSources(zone))
-        message = results.values.contains(.unauthorized) ? "Token rejected: enter a new token." : nil
+        if results.values.contains(.unauthorized) {
+            message = "Token rejected: enter a new token."
+        } else if missed > 0 {
+            message = "Backfill incomplete: \(missed) of \(windows.count) windows were not sent. Run it again."
+        } else {
+            message = nil
+        }
     }
 
     func resetAnchors() {

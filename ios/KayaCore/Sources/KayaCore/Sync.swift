@@ -59,7 +59,7 @@ public actor SyncEngine {
         for source in sources {
             let result = await run(source)
             results[source.key] = result
-            if result == .unauthorized { break }
+            if result == .unauthorized || Task.isCancelled { break }
         }
         return results
     }
@@ -71,11 +71,14 @@ public actor SyncEngine {
         var anchor = store.anchor(source.key)
 
         while true {
+            // iOS asked us to stop (background time ran out): keep every checkpoint already stored and
+            // leave the rest for the next run. Not an error, so nothing is recorded.
+            if Task.isCancelled { return .failed(code: "cancelled") }
             let page: SourcePage
             do {
                 page = try await source.page(after: anchor, limit: limit)
             } catch SourceError.deviceLocked {
-                return record(source, .waitingForUnlock, error: "locked")
+                return record(source, .waitingForUnlock, error: nil)  // waiting is not a failure
             } catch {
                 return record(source, .failed(code: "read"), error: "read")
             }
@@ -86,8 +89,14 @@ public actor SyncEngine {
             case .accepted:
                 sent += page.items.count
                 rejected += outcome.rejected
+                do {
+                    try markSynced(source, anchor: page.anchor, items: page.items.count)
+                } catch {
+                    // The server has the data but the checkpoint is not stored: stop here, so the next run
+                    // re-sends from the old anchor (safe, the server deduplicates).
+                    return record(source, .failed(code: "checkpoint"), error: "checkpoint")
+                }
                 anchor = page.anchor ?? anchor
-                markSynced(source, anchor: page.anchor, items: page.items.count)
                 if !page.hasMore { return finish(source, sent: sent, rejected: rejected) }
             case .tooLarge where !halved && limit > 1:
                 halved = true  // halve once, then give up on this stream for this run
@@ -130,9 +139,9 @@ public actor SyncEngine {
 
     // MARK: - Bookkeeping
 
-    private func markSynced(_ source: StreamSource, anchor: Data?, items: Int) {
+    private func markSynced(_ source: StreamSource, anchor: Data?, items: Int) throws {
         let today = dayString(now())
-        try? store.update { state in
+        try store.update { state in
             if let anchor { state.anchors[source.key] = anchor }
             state.lastSuccess[source.key] = now()
             if state.itemsDay != today { state.itemsSentToday = [:]; state.itemsDay = today }
@@ -149,8 +158,8 @@ public actor SyncEngine {
         return .synced(sent: sent, rejected: rejected)
     }
 
-    private func record(_ source: StreamSource, _ result: StreamResult, error: String) -> StreamResult {
-        try? store.update { $0.lastError[source.key] = error }
+    private func record(_ source: StreamSource, _ result: StreamResult, error: String?) -> StreamResult {
+        try? store.update { $0.lastError[source.key] = error }  // nil clears an earlier error
         return result
     }
 

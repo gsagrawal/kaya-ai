@@ -116,6 +116,36 @@ final class SyncEngineTests: XCTestCase {
         XCTAssertTrue(transport.bodies.isEmpty)
     }
 
+    func testALockedPhoneRecordsNoErrorAndClearsAnEarlierOne() async throws {
+        try store.update { $0.lastError["workouts"] = "server" }
+        let s = FakeSource()
+        s.error = SourceError.deviceLocked
+        _ = await engine.run(s)
+        XCTAssertNil(store.read { $0.lastError["workouts"] })
+    }
+
+    func testACheckpointThatCannotBeStoredStopsTheSourceAndIsNotReportedAsSynced() async {
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("missing-\(UUID().uuidString)/state.json")
+        let broken = StateStore(url: missing)  // its folder does not exist, so every write fails
+        let engine = SyncEngine(store: broken, transport: transport, appVersion: "0.1.0", zone: zone("Asia/Kolkata"))
+        let result = await engine.run(source(items: 3, hasMore: true))
+        XCTAssertEqual(result, .failed(code: "checkpoint"))
+        XCTAssertNil(broken.anchor("workouts"))
+        XCTAssertEqual(transport.bodies.count, 1)  // it stopped instead of paging on
+    }
+
+    func testACancelledRunSendsNothing() async {
+        let s = source(items: 3)
+        let engine = self.engine!
+        let result = await Task { () -> StreamResult in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await engine.run(s)
+        }.value
+        XCTAssertEqual(result, .failed(code: "cancelled"))
+        XCTAssertTrue(transport.bodies.isEmpty)
+        XCTAssertTrue(s.requested.isEmpty)
+    }
+
     func testNothingNewSendsNothing() async {
         let result = await engine.run(FakeSource())
         XCTAssertEqual(result, .nothingNew)
