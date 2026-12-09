@@ -54,6 +54,7 @@ Alternatives that were evaluated and rejected, with reasons, are in [docs/02](do
 | 10 | [Decision log](docs/10-decision-log.md) | Architecture decisions and their status |
 | 12 | [Agent prompts](docs/12-agent-prompts.md) | One prompt per implementation task |
 | 11 | [iOS app design](docs/11-ios-app-design.md) | Permissions, sync streams and engine, background strategy, signing, testing |
+| 13 | [Personal setup](docs/13-personal-setup.md) | Step-by-step setup, simulator checks and the device checklist; the iOS app's own requirements are in [ios/README](ios/README.md#what-you-need) |
 
 ## Non-goals
 

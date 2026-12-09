@@ -5,8 +5,8 @@ It is for your own iPhone, installed from Xcode ([docs/11](../docs/11-ios-app-de
 
 | Part | What | Verified |
 |---|---|---|
-| `KayaCore/` | Swift package: payload encoder, window maths, retry rules, state file, HTTP transport, sync engine | **Yes**: 58 XCTest tests pass (Xcode 26 toolchain, macOS), and the encoder is checked against `fixtures/kaya.v1/`, the same files the server tests use |
-| `Kaya/` | HealthKit sources, Keychain, SwiftUI screen, background tasks | **Compiles** for the iOS simulator (`xcodebuild`). **Not yet run on a device**: HealthKit behaviour, background delivery and cancellation timing are unverified |
+| `KayaCore/` | Swift package: payload encoder, window maths, retry rules, state file, HTTP transport, sync engine | **Yes**: 61 XCTest tests pass (Xcode 26 toolchain, macOS), and the encoder is checked against `fixtures/kaya.v1/`, the same files the server tests use |
+| `Kaya/` | HealthKit sources, Keychain, SwiftUI screen, background tasks | **Compiles**, and runs in the iOS simulator against a local backend (weight, blood pressure, steps, backoff and owed backfill observed; see [docs/13 §8c](../docs/13-personal-setup.md)). **Not yet run on a device**: background delivery and cancellation timing are unverified |
 
 Run the core tests: `cd ios/KayaCore && swift test`. XCTest needs the full Xcode toolchain. If `xcode-select -p`
 prints the Command Line Tools path, put the variable on the `swift test` command itself, after the `cd`:
@@ -14,6 +14,29 @@ prints the Command Line Tools path, put the variable on the `swift test` command
 ```bash
 cd ios/KayaCore && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 ```
+
+## What you need
+
+**To build and run**
+- A Mac with the **full Xcode app** (Xcode 26 or later; the Command Line Tools alone cannot run XCTest or build the app).
+  If `xcode-select -p` shows the Command Line Tools, prefix commands with
+  `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
+- An **Apple ID** (a free Personal Team is enough to build and install; unverified for HealthKit on your team until
+  you run it, and Background Delivery may be refused). Free builds expire after 7 days.
+- For a real iPhone: **iOS 17 or later** (check the deployment target in the project), a cable, and **Developer
+  Mode** switched on (Settings, Privacy & Security). Without a phone, the iOS Simulator works for most paths.
+- `ios/Config.xcconfig` with your `DEVELOPMENT_TEAM` and a bundle ID you own (see below). Not needed for the
+  ad-hoc simulator build.
+
+**To have somewhere to send data**
+- A running **ingest service** and Postgres: deployed ([docs/13](../docs/13-personal-setup.md)) or on your laptop with
+  `scripts/dev-up.sh`. That needs **Docker** (or any Postgres 15+), **`psql`**, **`uv`** and **`curl`**.
+- The **ingest token** (`INGEST_TOKEN`; for the local backend it is in `.env.local-dev`).
+- A URL the phone can reach. From a real phone, `http://127.0.0.1` points at the phone itself and the app allows plain
+  `http` only for localhost, so use an **HTTPS URL**: your deployment, or a tunnel to the laptop such as
+  `cloudflared tunnel --url http://127.0.0.1:8101` (stop it afterwards). The simulator can use `http://127.0.0.1:8101`.
+
+**To use it from Claude:** the MCP service and its token, added as a custom connector ([docs/13 §6](../docs/13-personal-setup.md)).
 
 ## Build the app
 
