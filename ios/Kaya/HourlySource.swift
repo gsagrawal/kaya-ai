@@ -41,20 +41,21 @@ struct HourlySource: StreamSource {
     }
 
     private func collect(_ type: HKQuantityType, options: HKStatisticsOptions) async throws -> [HKStatistics] {
-        try await withCheckedThrowingContinuation { continuation in
+        let window = self.window
+        return try await runQuery(on: health.store) { (finish: @escaping @Sendable (Result<[HKStatistics], Error>) -> Void) in
             let query = HKStatisticsCollectionQuery(
                 quantityType: type, quantitySamplePredicate: nil, options: options,
                 anchorDate: window.from.date, intervalComponents: DateComponents(hour: 1))
             query.initialResultsHandler = { _, collection, error in
-                if let error { return continuation.resume(throwing: sourceError(error)) }
+                if let error { return finish(.failure(sourceError(error))) }
                 var all: [HKStatistics] = []
                 // HealthKit also returns the bucket that starts exactly at `to`; the server rejects it.
                 collection?.enumerateStatistics(from: window.from.date, to: window.to.date) { stat, _ in
                     if stat.startDate >= window.from.date && stat.startDate < window.to.date { all.append(stat) }
                 }
-                continuation.resume(returning: all)
+                finish(.success(all))
             }
-            health.store.execute(query)
+            return query
         }
     }
 }

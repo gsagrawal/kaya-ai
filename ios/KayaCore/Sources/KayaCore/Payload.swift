@@ -60,7 +60,7 @@ public enum Item: Equatable, Sendable {
     case deleted(uuid: UUID)
 }
 
-public struct Window: Equatable, Sendable {
+public struct Window: Equatable, Sendable, Codable {
     public let from: Timestamp
     public let to: Timestamp  // exclusive
 

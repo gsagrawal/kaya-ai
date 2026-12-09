@@ -5,30 +5,32 @@ It is for your own iPhone, installed from Xcode ([docs/11](../docs/11-ios-app-de
 
 | Part | What | Verified |
 |---|---|---|
-| `KayaCore/` | Swift package: payload encoder, window maths, retry rules, state file, HTTP transport, sync engine | **Yes**: 36 XCTest tests pass with Swift 6.1 on Linux, and the encoder is checked against `fixtures/kaya.v1/`, the same files the server tests use |
-| `Kaya/` | HealthKit sources, Keychain, SwiftUI screen, background tasks | **No**: HealthKit exists only on Apple platforms, so this layer was written without a compiler. Expect to fix a few API details on the first build |
+| `KayaCore/` | Swift package: payload encoder, window maths, retry rules, state file, HTTP transport, sync engine | **Yes**: 58 XCTest tests pass (Xcode 26 toolchain, macOS), and the encoder is checked against `fixtures/kaya.v1/`, the same files the server tests use |
+| `Kaya/` | HealthKit sources, Keychain, SwiftUI screen, background tasks | **Compiles** for the iOS simulator (`xcodebuild`). **Not yet run on a device**: HealthKit behaviour, background delivery and cancellation timing are unverified |
 
-Run the core tests anywhere Swift is installed: `cd ios/KayaCore && swift test`.
+Run the core tests: `cd ios/KayaCore && swift test` (needs the full Xcode toolchain for XCTest; if `xcode-select -p`
+points at the Command Line Tools, prefix with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`).
 
-## Create the Xcode project (once)
+## Build the app
 
-The project file is not committed (it holds your team ID). Create it:
+`ios/Kaya.xcodeproj` is committed. It holds no team ID or bundle ID: those come from `ios/Config.xcconfig` (git-ignored).
 
-1. Xcode → **File → New → Project → iOS → App**. Interface SwiftUI, language Swift, name `Kaya`, save it **inside `ios/`**
-   as a new folder, e.g. `ios/KayaApp/`. Delete the template's `ContentView.swift` and `KayaApp.swift`.
-2. Drag the files of `ios/Kaya/` (all `.swift` files and `Kaya.entitlements`) into the target.
-3. **File → Add Package Dependencies → Add Local…** and pick `ios/KayaCore`. Add `KayaCore` to the Kaya target.
-4. Target → **Signing & Capabilities**: choose your Personal Team, set a bundle identifier you own, add **HealthKit**
-   (leave clinical records off), and set the entitlements file to `Kaya/Kaya.entitlements`. Add **Background Modes →
-   Background fetch**. If Xcode refuses the **Background Delivery** option on a free team, the app still works and
-   syncs on launch (spike S1; the status screen shows "not available").
-5. Target → **Info** tab, add:
-   - `NSHealthShareUsageDescription` = "Kaya reads your health data to send it to your own server."
-   - `BGTaskSchedulerPermittedIdentifiers` (array) = `$(PRODUCT_BUNDLE_IDENTIFIER).refresh`
-6. Deployment target iOS 17. Plug in the phone (Developer Mode on), pick it as the destination, **Run**.
-7. Optional: copy `Config.example.xcconfig` to `Config.xcconfig` (git-ignored) to keep your team ID and bundle ID out of the repo.
+1. `cp ios/Config.example.xcconfig ios/Config.xcconfig` and set `DEVELOPMENT_TEAM` (your free Personal Team ID) and
+   a `PRODUCT_BUNDLE_IDENTIFIER` you own. Always reuse the same one, so the Keychain token and sync state survive rebuilds.
+2. Open `ios/Kaya.xcodeproj`. Target **Kaya → Signing & Capabilities**: confirm the team, and that **HealthKit** is
+   present (the entitlements file is `Kaya/Kaya.entitlements`; leave clinical records off). If Xcode refuses the
+   **Background Delivery** option on a free team, the app still works and syncs on launch (spike S1; the status screen
+   shows "not available").
+3. Plug in the phone (Developer Mode on), pick it as the destination, **Run**.
 
-Always reuse the same bundle identifier, so the Keychain token and the sync state survive each rebuild.
+Command line, simulator (no signing, so HealthKit itself is unavailable, but it proves the build):
+
+```bash
+xcodebuild -project ios/Kaya.xcodeproj -scheme Kaya -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+```
+
+The Info.plist keys (`NSHealthShareUsageDescription`, the `.refresh` background task identifier, background fetch)
+are in the project and `ios/Kaya-Info.plist`.
 
 ## First run
 

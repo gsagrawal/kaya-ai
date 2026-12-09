@@ -61,6 +61,70 @@ final class HealthStore: @unchecked Sendable {
     }
 }
 
+/// Runs one HealthKit query so that cancelling the calling task stops it. `build` receives the handler to call
+/// with the query's result and returns the (not yet executing) query. The continuation is resumed exactly once:
+/// by the result handler, or by cancellation, whichever comes first (a stopped query never calls its handler).
+func runQuery<T: Sendable>(
+    on store: HKHealthStore, build: (@escaping @Sendable (Result<T, Error>) -> Void) -> HKQuery
+) async throws -> T {
+    let gate = QueryGate<T>(store: store)
+    return try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
+            if !gate.install(continuation) { return }  // already cancelled: resumed with CancellationError
+            let query = build { gate.finish($0) }
+            if gate.attach(query) { store.execute(query) }
+        }
+    } onCancel: {
+        gate.cancel()
+    }
+}
+
+private final class QueryGate<T: Sendable>: @unchecked Sendable {
+    private let store: HKHealthStore
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T, Error>?
+    private var query: HKQuery?
+    private var cancelled = false
+    private var finished = false
+
+    init(store: HKHealthStore) { self.store = store }
+
+    /// False when cancellation came first; the continuation has then been resumed already.
+    func install(_ c: CheckedContinuation<T, Error>) -> Bool {
+        lock.lock()
+        if cancelled { finished = true; lock.unlock(); c.resume(throwing: CancellationError()); return false }
+        continuation = c
+        lock.unlock()
+        return true
+    }
+
+    /// False when the query must not be started because cancellation already happened.
+    func attach(_ q: HKQuery) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        query = q
+        return !cancelled
+    }
+
+    func finish(_ result: Result<T, Error>) {
+        lock.lock()
+        guard !finished, let c = continuation else { lock.unlock(); return }
+        finished = true; continuation = nil
+        lock.unlock()
+        c.resume(with: result)
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        let q = query
+        var c: CheckedContinuation<T, Error>?
+        if !finished, let held = continuation { finished = true; continuation = nil; c = held }
+        lock.unlock()
+        if let q { store.stop(q) }
+        c?.resume(throwing: CancellationError())
+    }
+}
+
 /// HealthKit's completion handler is not Sendable, but it is safe to call once from any thread.
 private struct Completion: @unchecked Sendable {
     let call: () -> Void

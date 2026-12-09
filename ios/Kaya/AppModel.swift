@@ -15,8 +15,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var visibility: [Visible] = []
     @Published private(set) var backgroundDelivery: Bool?
     @Published private(set) var message: String?
+    /// Backfill windows still owed from an earlier attempt (persisted).
+    @Published private(set) var backfillOwed = 0
 
-    struct Row: Identifiable { let id: String; let lastSuccess: Date?; let sentToday: Int; let error: String? }
+    struct Row: Identifiable { let id: String; let lastSuccess: Date?; let sentToday: Int; let error: String?; let rejected: Int; let retryAt: Date? }
     struct Visible: Identifiable { let id: String; let count: Int; let earliest: Date? }
 
     /// One model, so one StateStore and one busy flag for every trigger (foreground, observer, background).
@@ -83,47 +85,36 @@ final class AppModel: ObservableObject {
         busy = true; defer { busy = false; refresh() }
         repeat {
             rerunRequested = false
-            await syncPass(engine)
+            await syncPass(engine, manual: trigger == "manual")
             // Cut short by cancellation: the pass did not finish, so keep the request alive for a waiting caller.
             if Task.isCancelled { rerunRequested = true }
         } while rerunRequested && !Task.isCancelled
     }
 
     /// One pass: trailing 3 days of hourly data plus every anchored stream.
-    private func syncPass(_ engine: SyncEngine) async {
+    private func syncPass(_ engine: SyncEngine, manual: Bool) async {
         let zone = TimeZone.current
         let window = HourlyWindow.trailing(days: 3, now: Date(), in: zone)
         var sources: [StreamSource] = [HourlySource(health: health, window: window, zone: zone)]
         sources += anchoredSources(zone)
-        let results = await engine.run(sources)
+        let results = await engine.run(sources, manual: manual)
         message = results.values.contains(.unauthorized) ? "Token rejected: enter a new token." : nil
     }
 
-    /// Re-reads 90 days of hourly data, oldest window first, one request per window.
+    /// Re-reads 90 days of hourly data, oldest window first, one request per window. Windows that fail are kept
+    /// (persisted) as owed: while any are owed, this button retries exactly those, and the status screen says so.
     func backfill() async {
         guard !busy else { return }
         guard let engine = makeEngine() else { return message = "Enter the server URL and token first." }
         busy = true; defer { busy = false; refresh() }
         let zone = TimeZone.current
-        let windows = HourlyWindow.backfill(totalDays: 90, now: Date(), in: zone)
-        var missed = 0
-        var paused = false  // the server asked us to wait: do not send further windows now
-        for window in windows {
-            if paused { missed += 1; continue }
-            let result = await engine.run(HourlySource(health: health, window: window, zone: zone))
-            switch result {
-            case .unauthorized: message = "Token rejected: enter a new token."; return
-            case .retryLater: missed += 1; paused = true
-            case .failed, .waitingForUnlock: missed += 1
-            case .synced(_, let rejected) where rejected > 0: missed += 1  // the server skips the window replacement
-            case .synced, .nothingNew: break
-            }
-        }
-        let results = await engine.run(anchoredSources(zone))
-        if results.values.contains(.unauthorized) {
+        let windows = await engine.backfillWindows(now: Date())
+        let outcome = await engine.backfill(windows: windows) { [health] in HourlySource(health: health, window: $0, zone: zone) }
+        let anchored = await engine.run(anchoredSources(zone), manual: true)
+        if outcome.unauthorized || anchored.values.contains(.unauthorized) {
             message = "Token rejected: enter a new token."
-        } else if missed > 0 {
-            message = "Backfill incomplete: \(missed) of \(windows.count) windows were not fully applied. Run it again."
+        } else if outcome.remaining > 0 {
+            message = "Backfill incomplete: \(outcome.remaining) of \(outcome.total) windows were not fully applied. Run it again to retry them."
         } else {
             message = nil
         }
@@ -131,15 +122,15 @@ final class AppModel: ObservableObject {
         if rerunRequested && !Task.isCancelled {
             rerunRequested = false
             let note = message
-            await syncPass(engine)
+            await syncPass(engine, manual: false)
             if Task.isCancelled { rerunRequested = true }  // unfinished: a waiting caller must run it
-            if missed > 0 && message == nil { message = note }  // keep the "incomplete" notice the pass would clear
+            if outcome.remaining > 0 && message == nil { message = note }  // keep the "incomplete" notice the pass would clear
         }
     }
 
     func resetAnchors() {
         do {
-            try store.update { $0.anchors = [:] }
+            try store.update { $0.anchors = [:]; $0.rejectedRows = [:] }  // a re-read counts the rejects again
             message = "Anchors cleared: the next sync re-reads everything (safe, the server deduplicates)."
         } catch {
             message = "Could not clear the anchors (storage error): the next sync will not re-read everything."
@@ -178,9 +169,13 @@ final class AppModel: ObservableObject {
 
     private func refresh() {
         let state = store.read { $0 }
+        backfillOwed = state.pendingBackfill.count
         let keys = Set(state.lastSuccess.keys).union(state.lastError.keys).union(state.itemsSentToday.keys)
+            .union(state.rejectedRows.keys)
         summary = keys.sorted().map {
-            Row(id: $0, lastSuccess: state.lastSuccess[$0], sentToday: state.itemsSentToday[$0] ?? 0, error: state.lastError[$0])
+            Row(id: $0, lastSuccess: state.lastSuccess[$0], sentToday: state.itemsSentToday[$0] ?? 0,
+                error: state.lastError[$0], rejected: state.rejectedRows[$0] ?? 0,
+                retryAt: state.nextEligible[$0].flatMap { $0 > Date() ? $0 : nil })
         }
     }
 }

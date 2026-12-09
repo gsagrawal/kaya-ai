@@ -28,11 +28,15 @@ final class SyncEngineTests: XCTestCase {
     var store: StateStore!
     var transport: FakeTransport!
     var engine: SyncEngine!
+    var clock: TestClock!
 
     override func setUp() {
         store = StateStore(url: temporaryStateURL())
         transport = FakeTransport()
-        engine = SyncEngine(store: store, transport: transport, appVersion: "0.1.0", zone: tz("Asia/Kolkata"))
+        clock = TestClock()
+        let clock = self.clock!
+        engine = SyncEngine(
+            store: store, transport: transport, appVersion: "0.1.0", zone: tz("Asia/Kolkata"), now: { clock.date })
     }
 
     func source(items: Int, anchor: UInt8 = 1, hasMore: Bool = false, from: Data? = nil) -> FakeSource {
@@ -56,7 +60,7 @@ final class SyncEngineTests: XCTestCase {
         XCTAssertEqual(first, .retryLater(seconds: 30))
         XCTAssertNil(store.anchor("workouts"))
 
-        let second = await engine.run(s)  // the server is back
+        let second = await engine.run(s, manual: true)  // the server is back (a manual sync skips the wait)
         XCTAssertEqual(second, .synced(sent: 3, rejected: 0))
         XCTAssertEqual(s.requested.map { $0.anchor }, [nil, nil])  // read again from the old anchor
         XCTAssertEqual(store.anchor("workouts"), Data([1]))
@@ -183,10 +187,217 @@ final class SyncEngineTests: XCTestCase {
     }
 
     func testRejectedItemsInA200AreCountedButTheAnchorStillAdvances() async {
-        transport.queue(200, body: #"{"rejected": 2, "received": 3}"#)
+        transport.queue(200, rejected: 2)
         let result = await engine.run(source(items: 3))
         XCTAssertEqual(result, .synced(sent: 3, rejected: 2))
         XCTAssertEqual(store.anchor("workouts"), Data([1]))
+        XCTAssertEqual(store.read { $0.rejectedRows["workouts"] }, 2)  // shown on the status screen
+    }
+
+    func testRejectedRowsAccumulateAcrossRuns() async {
+        let s = source(items: 1)
+        s.pages[Data([1])] = SourcePage(items: someItems(1), anchor: Data([2]))
+        transport.queue(200, rejected: 2)
+        transport.queue(200, rejected: 1)
+        _ = await engine.run(s)
+        _ = await engine.run(s)
+        XCTAssertEqual(store.read { $0.rejectedRows["workouts"] }, 3)
+    }
+
+    // MARK: 2xx must name the batch
+
+    func testA2xxThatDoesNotEchoTheBatchIDDoesNotMoveTheAnchor() async {
+        transport.queue(200, body: #"{"client_batch_id": "00000000-0000-4000-8000-000000000999", "rejected": 0}"#)
+        let result = await engine.run(source(items: 2))
+        XCTAssertEqual(result, .failed(code: "response"))
+        XCTAssertNil(store.anchor("workouts"))
+        XCTAssertEqual(store.read { $0.lastError["workouts"] }, "response")
+        XCTAssertNil(store.read { $0.lastSuccess["workouts"] })
+    }
+
+    func testA2xxWithAnEmptyOrNonJSONBodyDoesNotMoveTheAnchor() async {
+        let s = source(items: 2)
+        transport.queue(200, body: "")
+        let first = await engine.run(s)
+        transport.queue(204, body: "<html>captive portal</html>")
+        let second = await engine.run(s)
+        XCTAssertEqual(first, .failed(code: "response"))
+        XCTAssertEqual(second, .failed(code: "response"))
+        XCTAssertNil(store.anchor("workouts"))
+    }
+
+    // MARK: Retry state across triggers
+
+    func testAnAutomaticTriggerWaitsOutAnEarlierFailureWithoutSendingOrReading() async {
+        let s = source(items: 1)
+        transport.queue(503)
+        _ = await engine.run(s)
+        clock.advance(10)
+        let blocked = await engine.run(s)  // e.g. the observer fires 10 s later
+        XCTAssertEqual(blocked, .retryLater(seconds: 20))
+        XCTAssertEqual(transport.bodies.count, 1)
+        XCTAssertEqual(s.requested.count, 1)
+        XCTAssertEqual(store.read { $0.lastError["workouts"] }, "server")  // the wait is not a new error
+    }
+
+    func testTheWaitSurvivesARestart() async {
+        let s = source(items: 1)
+        transport.queue(503)
+        _ = await engine.run(s)
+        let clock = self.clock!
+        let restarted = SyncEngine(
+            store: StateStore(url: store.url), transport: transport, appVersion: "0.1.0", zone: tz("Asia/Kolkata"),
+            now: { clock.date })
+        let result = await restarted.run(s)
+        XCTAssertEqual(result, .retryLater(seconds: 30))
+        XCTAssertEqual(transport.bodies.count, 1)
+    }
+
+    func testAfterTheWaitTheNextTriggerSendsAndSuccessClearsTheState() async {
+        let s = source(items: 1)
+        transport.queue(503)
+        _ = await engine.run(s)
+        clock.advance(31)
+        let result = await engine.run(s)
+        XCTAssertEqual(result, .synced(sent: 1, rejected: 0))
+        XCTAssertNil(store.read { $0.failures["workouts"] })
+        XCTAssertNil(store.read { $0.nextEligible["workouts"] })
+    }
+
+    func testTheServerErrorWaitGrowsWithEachConsecutiveFailure() async {
+        let s = source(items: 1)
+        var waits: [TimeInterval] = []
+        for _ in 0..<6 {
+            transport.queue(503)
+            if case .retryLater(let seconds) = await engine.run(s, manual: true) { waits.append(seconds) }
+        }
+        XCTAssertEqual(waits, [30, 120, 600, 1800, 3600, 3600])
+    }
+
+    func testALongerRetryAfterWinsOverTheBackoffAndBlocksAutomaticTriggers() async {
+        let s = source(items: 1)
+        transport.queue(429, retryAfter: 1800)
+        _ = await engine.run(s)
+        clock.advance(1000)
+        let blocked = await engine.run(s)
+        XCTAssertEqual(blocked, .retryLater(seconds: 800))
+        XCTAssertEqual(transport.bodies.count, 1)
+    }
+
+    func testAManualSyncIgnoresTheWait() async {
+        let s = source(items: 1)
+        transport.queue(503)
+        _ = await engine.run(s)
+        let result = await engine.run(s, manual: true)
+        XCTAssertEqual(result, .synced(sent: 1, rejected: 0))
+        XCTAssertEqual(transport.bodies.count, 2)
+    }
+
+    func testOneSourcesWaitDoesNotBlockAnother() async {
+        let a = FakeSource(stream: .workouts), b = FakeSource(stream: .sleep)
+        a.pages[nil] = SourcePage(items: someItems(1), anchor: Data([1]))
+        b.pages[nil] = SourcePage(items: someItems(1), anchor: Data([1]))
+        transport.queue(503)
+        _ = await engine.run(a)
+        let result = await engine.run(b)
+        XCTAssertEqual(result, .synced(sent: 1, rejected: 0))
+    }
+
+    // MARK: Backfill
+
+    private func hourlySource(_ window: Window) -> StreamSource {
+        let s = FakeSource(stream: .hourly)
+        s.pages[nil] = SourcePage(
+            items: [.hourlySum(metric: .steps, start: window.from, quantity: 1)], window: window)
+        return s
+    }
+
+    private func windows(_ n: Int) -> [Window] {
+        (0..<n).map { i in
+            Window(from: ts("2025-03-0\(i + 1)T00:00:00+05:30"), to: ts("2025-03-0\(i + 2)T00:00:00+05:30"))
+        }
+    }
+
+    func testAFailedWindowStaysOwedAndTheOthersAreCleared() async {
+        let w = windows(3)
+        transport.queue(200)
+        transport.queue(500)  // window 2 fails; the server asked us to wait, so window 3 is not tried
+        let outcome = await engine.backfill(windows: w, source: hourlySource)
+        XCTAssertEqual(outcome, SyncEngine.BackfillOutcome(total: 3, remaining: 2, unauthorized: false))
+        XCTAssertEqual(store.read { $0.pendingBackfill }, [w[1], w[2]])
+        XCTAssertEqual(transport.bodies.count, 2)
+    }
+
+    func testTheOwedWindowsSurviveARestartAndTheNextBackfillRetriesOnlyThose() async {
+        let w = windows(3)
+        transport.queue(200)
+        transport.queue(500)
+        _ = await engine.backfill(windows: w, source: hourlySource)
+        let reloaded = StateStore(url: store.url)
+        XCTAssertEqual(reloaded.read { $0.pendingBackfill }, [w[1], w[2]])
+        let clock = self.clock!
+        let again = SyncEngine(
+            store: reloaded, transport: transport, appVersion: "0.1.0", zone: tz("Asia/Kolkata"), now: { clock.date })
+        let todo = await again.backfillWindows(now: ts("2025-03-04T12:00:00+05:30").date)
+        XCTAssertEqual(todo, [w[1], w[2]])
+        let outcome = await again.backfill(windows: todo, source: hourlySource)
+        XCTAssertEqual(outcome.remaining, 0)
+        XCTAssertEqual(reloaded.read { $0.pendingBackfill }, [])
+    }
+
+    func testAWindowWithRejectedRowsStaysOwed() async {
+        let w = windows(2)
+        transport.queue(200, rejected: 1)
+        let outcome = await engine.backfill(windows: w, source: hourlySource)
+        XCTAssertEqual(outcome.remaining, 1)
+        XCTAssertEqual(store.read { $0.pendingBackfill }, [w[0]])
+    }
+
+    func testARejectedTokenKeepsEveryWindowOwed() async {
+        transport.queue(401)
+        let outcome = await engine.backfill(windows: windows(3), source: hourlySource)
+        XCTAssertTrue(outcome.unauthorized)
+        XCTAssertEqual(outcome.remaining, 3)
+        XCTAssertEqual(transport.bodies.count, 1)
+    }
+
+    func testACancelledBackfillKeepsEveryWindowOwed() async {
+        let engine = self.engine!
+        let w = windows(3)
+        let outcome = await Task { () -> SyncEngine.BackfillOutcome in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await engine.backfill(windows: w, source: hourlySource)
+        }.value
+        XCTAssertEqual(outcome.remaining, 3)
+        XCTAssertTrue(transport.bodies.isEmpty)
+    }
+
+    func testABackfillIgnoresTheWaitLeftByAnEarlierFailure() async {
+        let w = windows(1)
+        transport.queue(503)
+        _ = await engine.run(hourlySource(w[0]))
+        let outcome = await engine.backfill(windows: w, source: hourlySource)
+        XCTAssertEqual(outcome.remaining, 0)
+    }
+
+    func testWindowsOlderThanTheHistoryLimitAreDroppedFromTheOwedList() async throws {
+        let old = Window(from: ts("2024-01-01T00:00:00+05:30"), to: ts("2024-01-08T00:00:00+05:30"))
+        try store.update { $0.pendingBackfill = [old] }
+        let todo = await engine.backfillWindows(now: ts("2025-03-10T12:00:00+05:30").date)
+        XCTAssertNotEqual(todo, [old])
+        XCTAssertGreaterThan(todo.count, 1)  // the whole history again
+    }
+
+    func testAStateFileFromAnOlderBuildStillLoadsWithItsAnchors() throws {
+        let url = temporaryStateURL()
+        let old = SyncState()
+        var legacy = try JSONSerialization.jsonObject(with: JSONEncoder().encode(old)) as! [String: Any]
+        for key in ["failures", "nextEligible", "rejectedRows", "pendingBackfill"] { legacy[key] = nil }
+        legacy["anchors"] = ["workouts": Data([7]).base64EncodedString()]
+        try JSONSerialization.data(withJSONObject: legacy).write(to: url)
+        let store = StateStore(url: url)
+        XCTAssertEqual(store.anchor("workouts"), Data([7]))
+        XCTAssertEqual(store.read { $0.installationID }, old.installationID)
     }
 
     func testTheHourlyStreamSendsItsWindowAndKeepsNoAnchor() async throws {

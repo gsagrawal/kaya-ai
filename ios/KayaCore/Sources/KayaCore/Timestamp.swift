@@ -3,7 +3,7 @@ import Foundation
 /// An instant together with the UTC offset in effect where it was recorded. The server needs the offset to
 /// work out the local calendar day the way the Watch does, so it travels with every timestamp
 /// (docs/05-ingestion-design.md section 2).
-public struct Timestamp: Equatable, Sendable {
+public struct Timestamp: Equatable, Sendable, Codable {
     public let date: Date
     public let offsetSeconds: Int
 

@@ -49,17 +49,31 @@ final class FakeSource: StreamSource, @unchecked Sendable {
 }
 
 final class FakeTransport: Transport, @unchecked Sendable {
-    var responses: [Result<TransportResponse, Error>] = []
+    /// A queued response. A 2xx without an explicit body echoes the posted batch's ID, like the real server.
+    struct Queued { var status: Int; var retryAfter: TimeInterval?; var body: String?; var rejected: Int }
+    var responses: [Result<Queued, Error>] = []
     var bodies: [Data] = []
 
     func post(_ body: Data) async throws -> TransportResponse {
         bodies.append(body)
-        return try (responses.isEmpty ? .success(TransportResponse(status: 200)) : responses.removeFirst()).get()
+        let next = try (responses.isEmpty ? .success(Queued(status: 200, retryAfter: nil, body: nil, rejected: 0)) : responses.removeFirst()).get()
+        if let text = next.body { return TransportResponse(status: next.status, retryAfter: next.retryAfter, body: Data(text.utf8)) }
+        let id = (try JSONSerialization.jsonObject(with: body) as! [String: Any])["client_batch_id"] as! String
+        let echo = #"{"client_batch_id": "\#(id)", "rejected": \#(next.rejected)}"#
+        return TransportResponse(status: next.status, retryAfter: next.retryAfter, body: Data(echo.utf8))
     }
 
-    func queue(_ status: Int, retryAfter: TimeInterval? = nil, body: String = "{}") {
-        responses.append(.success(TransportResponse(status: status, retryAfter: retryAfter, body: Data(body.utf8))))
+    func queue(_ status: Int, retryAfter: TimeInterval? = nil, body: String? = nil, rejected: Int = 0) {
+        responses.append(.success(Queued(status: status, retryAfter: retryAfter, body: body, rejected: rejected)))
     }
+}
+
+/// A clock the tests move by hand.
+final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current = Date(timeIntervalSince1970: 1_750_000_000)
+    var date: Date { lock.lock(); defer { lock.unlock() }; return current }
+    func advance(_ seconds: TimeInterval) { lock.lock(); current.addTimeInterval(seconds); lock.unlock() }
 }
 
 func temporaryStateURL() -> URL {

@@ -3,7 +3,7 @@ import HealthKit
 import KayaCore
 
 /// What one anchored query returned.
-private struct Changes {
+private struct Changes: @unchecked Sendable {  // HKSample is immutable
     var samples: [HKSample]
     var deleted: [UUID]
     var anchor: HKQueryAnchor?
@@ -50,14 +50,14 @@ class AnchoredSource: StreamSource, @unchecked Sendable {
     }
 
     private func query(_ anchor: HKQueryAnchor?, limit: Int) async throws -> Changes {
-        try await withCheckedThrowingContinuation { continuation in
-            let query = HKAnchoredObjectQuery(type: sampleType, predicate: Self.historyPredicate(), anchor: anchor, limit: limit) {
+        let type = sampleType, predicate = Self.historyPredicate()
+        return try await runQuery(on: health.store) { finish in
+            HKAnchoredObjectQuery(type: type, predicate: predicate, anchor: anchor, limit: limit) {
                 _, samples, deleted, newAnchor, error in
-                if let error { return continuation.resume(throwing: sourceError(error)) }
-                continuation.resume(returning: Changes(
-                    samples: samples ?? [], deleted: (deleted ?? []).map(\.uuid), anchor: newAnchor))
+                if let error { return finish(.failure(sourceError(error))) }
+                finish(.success(Changes(
+                    samples: samples ?? [], deleted: (deleted ?? []).map(\.uuid), anchor: newAnchor)))
             }
-            health.store.execute(query)
         }
     }
 }
