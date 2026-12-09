@@ -1,0 +1,3 @@
+// Defaults; your own values go in Config.xcconfig (git-ignored, copy Config.example.xcconfig).
+PRODUCT_BUNDLE_IDENTIFIER = com.example.kaya
+#include? "Config.xcconfig"

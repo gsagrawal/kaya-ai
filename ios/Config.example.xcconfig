@@ -1,0 +1,3 @@
+// Copy to ios/Config.xcconfig (git-ignored) and fill in your own values. Never commit the real file.
+DEVELOPMENT_TEAM = YOURTEAMID
+PRODUCT_BUNDLE_IDENTIFIER = com.example.kaya.yourname

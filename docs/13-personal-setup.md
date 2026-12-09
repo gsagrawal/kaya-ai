@@ -166,6 +166,68 @@ as above, set the env vars from `.env.example`, then `uv run uvicorn apps.ingest
 your laptop before deploying, expose port 8102 with a tunnel (for example `cloudflared tunnel --url http://localhost:8102`)
 and use that HTTPS URL plus `/mcp` in step 6. Stop the tunnel afterwards.
 
+## 8b. Device checklist for the background and cancellation paths *(unverified until run on a phone)*
+
+The unit tests use fakes, so these behaviours of the real app have not been observed yet. Tick each one off once on
+your phone, and note any surprise in the PR. Use a Debug build run from Xcode so you can watch the console.
+
+- [ ] **Observer during backfill.** Tap **Backfill 90 days**. While it runs, add a Health sample (for example a weight
+  entry in the Health app) and return to Kaya. Expect: the backfill finishes, the new sample appears at the server
+  afterwards (the extra pass runs after the backfill), and no second batch is sent while the backfill is running.
+- [ ] **Cancellation during an active sync.** Start **Sync now** with a large backlog (right after **Reset anchors**),
+  then background the app and let iOS expire the task, or in Xcode use Debug → Simulate Background Fetch. Expect: no
+  crash or hang, the streams already acknowledged keep their anchors, and the next launch resumes from them.
+- [ ] **Cancellation during the trailing backfill pass.** Start a backfill, trigger an observer wake-up mid-run, then
+  cancel by backgrounding. Expect: the background task is reported complete only after the replacement pass finishes
+  or is itself cancelled, never earlier (watch for `setTaskCompleted` timing in the console).
+- [ ] **Query stop.** During one of the above, confirm HealthKit work stops promptly after cancellation (no queries
+  keep running in the Xcode debug gauges).
+- [ ] **Backoff.** Stop the server, tap **Sync now** twice (each shows a growing wait), let an observer fire (it must
+  not send), restart the server, tap **Sync now** (it must succeed and clear the "Waiting to retry" line).
+- [ ] **Owed backfill.** Stop the server mid-backfill. Expect the orange "Backfill incomplete" banner to persist after
+  relaunch, and the button to read "Retry N failed backfill window(s)". Restart the server and run it: the banner clears.
+- [ ] **Rejected rows.** Not expected in normal use. If a stream shows "rows rejected", check the server logs for the
+  reject reasons, then **Reset anchors** to re-read.
+
+## 8c. What has been checked in the iOS Simulator
+
+A simulator run against a local backend (`scripts/dev-up.sh`) has covered the parts that need no real phone. It does
+**not** replace section 8b, and it says nothing about what Apple grants a free team on a physical device.
+
+**Observed working**
+- Health permission sheet, then weight, blood pressure and steps added in the simulator's Health app all reached
+  Postgres through the app (`quantity_sample`, `blood_pressure_reading`, `metric_hourly`), with the right
+  `tz_offset_min` and `local_date`. The server echoed each batch ID and the app stored its anchors.
+- **Backoff:** with the ingest service stopped, **Sync now** showed "Last error: server" and a "Waiting to retry"
+  line. With it back, **Sync now** succeeded and cleared both.
+- **Owed backfill:** with the service stopped, **Backfill 90 days** reported "1 of 13 windows" incomplete, showed the
+  orange banner, and changed the button to "Retry 1 failed backfill window(s)". With the service back, the retry
+  cleared everything and the steps row was not duplicated.
+
+**Not covered:** observer delivery during a backfill, cancellation (an active sync or the trailing backfill pass),
+query stop, the persisted owed list across a force-quit, rejected rows, sleep, workouts and heart rate, and background
+delivery (the entitlement is not in the simulator build).
+
+**How the simulator build was made.** HealthKit works in the simulator with ad-hoc signing, so no team is needed:
+
+```bash
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+cd ios && xcodebuild -project Kaya.xcodeproj -scheme Kaya -destination 'generic/platform=iOS Simulator' \
+  -derivedDataPath /tmp/kaya-dd CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES build
+```
+
+In the app, set the server to `http://127.0.0.1:8101` (plain `http` is allowed only for localhost) and paste
+`INGEST_TOKEN` from `.env.local-dev`. Add samples in the simulator's Health app (Browse, search the type, **+**), then
+reopen Kaya.
+
+**If you have Docker but no `psql`.** `scripts/dev-up.sh` needs `psql` on the PATH. Put a one-line wrapper first on
+the PATH that runs the client from the `postgres` image, for example:
+
+```bash
+#!/usr/bin/env bash
+exec docker run --rm -i --network host postgres:17 psql "$@"
+```
+
 ## 9. When something is wrong
 
 | Symptom | Check |
