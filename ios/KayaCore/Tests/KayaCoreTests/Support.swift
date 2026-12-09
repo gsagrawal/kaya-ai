@@ -25,7 +25,7 @@ func fixture(_ name: String, file: StaticString = #filePath) throws -> NSDiction
     return try JSONSerialization.jsonObject(with: data) as! NSDictionary
 }
 
-func zone(_ id: String) -> TimeZone { TimeZone(identifier: id)! }
+func tz(_ id: String) -> TimeZone { TimeZone(identifier: id)! }
 
 // MARK: - Fakes
 

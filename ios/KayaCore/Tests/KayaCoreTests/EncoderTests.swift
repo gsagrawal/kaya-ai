@@ -110,7 +110,7 @@ final class TimestampTests: XCTestCase {
     }
 
     func testTakesTheOffsetInEffectAtThatInstant() {
-        let newYork = zone("America/New_York")
+        let newYork = tz("America/New_York")
         XCTAssertEqual(Timestamp(ts("2025-01-15T12:00:00+00:00").date, in: newYork).iso8601, "2025-01-15T07:00:00-05:00")
         XCTAssertEqual(Timestamp(ts("2025-07-15T12:00:00+00:00").date, in: newYork).iso8601, "2025-07-15T08:00:00-04:00")
     }

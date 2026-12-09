@@ -4,19 +4,19 @@ import XCTest
 
 final class WindowTests: XCTestCase {
     func testTrailingWindowStartsAtLocalMidnightAndEndsAfterTheCurrentHour() {
-        let window = HourlyWindow.trailing(days: 3, now: ts("2025-03-10T14:25:00+05:30").date, in: zone("Asia/Kolkata"))
+        let window = HourlyWindow.trailing(days: 3, now: ts("2025-03-10T14:25:00+05:30").date, in: tz("Asia/Kolkata"))
         XCTAssertEqual(window.from.iso8601, "2025-03-07T00:00:00+05:30")
         XCTAssertEqual(window.to.iso8601, "2025-03-10T15:00:00+05:30")
     }
 
     func testAnOrdinaryDayHasTwentyFourBuckets() {
-        let india = zone("Asia/Kolkata")
+        let india = tz("Asia/Kolkata")
         let window = Window(from: ts("2025-03-01T00:00:00+05:30"), to: ts("2025-03-02T00:00:00+05:30"))
         XCTAssertEqual(HourlyWindow.hourStarts(in: window, zone: india).count, 24)
     }
 
     func testTheSpringForwardDayHasTwentyThreeBucketsAndTheOffsetChanges() {
-        let ny = zone("America/New_York")
+        let ny = tz("America/New_York")
         let window = HourlyWindow.trailing(days: 0, now: ts("2025-03-09T20:00:00-04:00").date, in: ny)
         XCTAssertEqual(window.from.iso8601, "2025-03-09T00:00:00-05:00")
         XCTAssertEqual(window.to.iso8601, "2025-03-09T21:00:00-04:00")
@@ -26,7 +26,7 @@ final class WindowTests: XCTestCase {
     }
 
     func testTheFallBackDayHasTwentyFiveBucketsEachOnALocalHour() {
-        let ny = zone("America/New_York")
+        let ny = tz("America/New_York")
         let window = Window(from: ts("2025-11-02T00:00:00-04:00"), to: ts("2025-11-03T00:00:00-05:00"))
         let hours = HourlyWindow.hourStarts(in: window, zone: ny)
         XCTAssertEqual(hours.count, 25)
@@ -36,7 +36,7 @@ final class WindowTests: XCTestCase {
     }
 
     func testBackfillCoversNinetyDaysInContiguousWindowsOfAtMostSevenDays() {
-        let india = zone("Asia/Kolkata")
+        let india = tz("Asia/Kolkata")
         let now = ts("2025-03-10T14:25:00+05:30").date
         let windows = HourlyWindow.backfill(totalDays: 90, now: now, in: india)
         XCTAssertEqual(windows.first?.from.iso8601, "2024-12-10T00:00:00+05:30")
@@ -47,7 +47,7 @@ final class WindowTests: XCTestCase {
     }
 
     func testEveryWindowStaysWithinTheServersLimit() {
-        let windows = HourlyWindow.backfill(totalDays: 90, now: Date(), in: zone("Europe/London"))
+        let windows = HourlyWindow.backfill(totalDays: 90, now: Date(), in: tz("Europe/London"))
         for w in windows {
             XCTAssertLessThanOrEqual(w.to.date.timeIntervalSince(w.from.date), Double(HourlyWindow.maxDays) * 86400)
         }

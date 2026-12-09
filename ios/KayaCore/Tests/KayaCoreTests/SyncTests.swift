@@ -32,7 +32,7 @@ final class SyncEngineTests: XCTestCase {
     override func setUp() {
         store = StateStore(url: temporaryStateURL())
         transport = FakeTransport()
-        engine = SyncEngine(store: store, transport: transport, appVersion: "0.1.0", zone: zone("Asia/Kolkata"))
+        engine = SyncEngine(store: store, transport: transport, appVersion: "0.1.0", zone: tz("Asia/Kolkata"))
     }
 
     func source(items: Int, anchor: UInt8 = 1, hasMore: Bool = false, from: Data? = nil) -> FakeSource {
@@ -135,7 +135,7 @@ final class SyncEngineTests: XCTestCase {
     func testACheckpointThatCannotBeStoredStopsTheSourceAndIsNotReportedAsSynced() async {
         let missing = FileManager.default.temporaryDirectory.appendingPathComponent("missing-\(UUID().uuidString)/state.json")
         let broken = StateStore(url: missing)  // its folder does not exist, so every write fails
-        let engine = SyncEngine(store: broken, transport: transport, appVersion: "0.1.0", zone: zone("Asia/Kolkata"))
+        let engine = SyncEngine(store: broken, transport: transport, appVersion: "0.1.0", zone: tz("Asia/Kolkata"))
         let result = await engine.run(source(items: 3, hasMore: true))
         XCTAssertEqual(result, .failed(code: "checkpoint"))
         XCTAssertNil(broken.anchor("workouts"))
