@@ -33,26 +33,31 @@ class AnchoredSource: StreamSource, @unchecked Sendable {
     /// 90 days (docs/11 §4), and "All Recorded Data" access would otherwise upload everything the phone holds.
     static let historyDays = 90
 
-    private static func historyPredicate() -> NSPredicate? {
-        guard let cutoff = Calendar.current.date(byAdding: .day, value: -historyDays, to: Date()) else { return nil }
-        return HKQuery.predicateForSamples(withStart: cutoff, end: nil, options: [])
+    /// The rolling cutoff. Applied to each sample's start date after the query, never as a query predicate:
+    /// HKAnchoredObjectQuery applies its predicate to deletions too, so a sample uploaded at 89 days and deleted
+    /// at 91 days would never have its deletion sent. Samples are filtered; deletions always pass.
+    private static func cutoff() -> Date {
+        Calendar.current.date(byAdding: .day, value: -historyDays, to: Date()) ?? .distantPast
     }
 
     func items(for sample: HKSample) async -> [Item] { [] }
 
     func page(after anchor: Data?, limit: Int) async throws -> SourcePage {
         let changes = try await query(unarchive(anchor), limit: limit)
+        let cutoff = Self.cutoff()
         var items = changes.deleted.map { Item.deleted(uuid: $0) }
-        for sample in changes.samples { items += await self.items(for: sample) }
+        // A page may hold only too-old samples: it then has no items but still carries an anchor and hasMore,
+        // and the engine advances past it without sending.
+        for sample in changes.samples where sample.startDate >= cutoff { items += await self.items(for: sample) }
         return SourcePage(
             items: items, anchor: archive(changes.anchor),
             hasMore: changes.samples.count + changes.deleted.count >= limit)
     }
 
     private func query(_ anchor: HKQueryAnchor?, limit: Int) async throws -> Changes {
-        let type = sampleType, predicate = Self.historyPredicate()
+        let type = sampleType
         return try await runQuery(on: health.store) { finish in
-            HKAnchoredObjectQuery(type: type, predicate: predicate, anchor: anchor, limit: limit) {
+            HKAnchoredObjectQuery(type: type, predicate: nil, anchor: anchor, limit: limit) {
                 _, samples, deleted, newAnchor, error in
                 if let error { return finish(.failure(sourceError(error))) }
                 finish(.success(Changes(

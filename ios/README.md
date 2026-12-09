@@ -8,8 +8,12 @@ It is for your own iPhone, installed from Xcode ([docs/11](../docs/11-ios-app-de
 | `KayaCore/` | Swift package: payload encoder, window maths, retry rules, state file, HTTP transport, sync engine | **Yes**: 58 XCTest tests pass (Xcode 26 toolchain, macOS), and the encoder is checked against `fixtures/kaya.v1/`, the same files the server tests use |
 | `Kaya/` | HealthKit sources, Keychain, SwiftUI screen, background tasks | **Compiles** for the iOS simulator (`xcodebuild`). **Not yet run on a device**: HealthKit behaviour, background delivery and cancellation timing are unverified |
 
-Run the core tests: `cd ios/KayaCore && swift test` (needs the full Xcode toolchain for XCTest; if `xcode-select -p`
-points at the Command Line Tools, prefix with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`).
+Run the core tests: `cd ios/KayaCore && swift test`. XCTest needs the full Xcode toolchain. If `xcode-select -p`
+prints the Command Line Tools path, put the variable on the `swift test` command itself, after the `cd`:
+
+```bash
+cd ios/KayaCore && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
+```
 
 ## Build the app
 
@@ -18,9 +22,10 @@ points at the Command Line Tools, prefix with `DEVELOPER_DIR=/Applications/Xcode
 1. `cp ios/Config.example.xcconfig ios/Config.xcconfig` and set `DEVELOPMENT_TEAM` (your free Personal Team ID) and
    a `PRODUCT_BUNDLE_IDENTIFIER` you own. Always reuse the same one, so the Keychain token and sync state survive rebuilds.
 2. Open `ios/Kaya.xcodeproj`. Target **Kaya → Signing & Capabilities**: confirm the team, and that **HealthKit** is
-   present (the entitlements file is `Kaya/Kaya.entitlements`; leave clinical records off). If Xcode refuses the
-   **Background Delivery** option on a free team, the app still works and syncs on launch (spike S1; the status screen
-   shows "not available").
+   present (the entitlements file is `Kaya/Kaya.entitlements`; leave clinical records off). Then tick **Background
+   Delivery** under HealthKit: the committed entitlements file does not include it, because a free team may refuse it
+   and then the build would not sign. Without it the app syncs on launch and when opened (spike S1) and the status
+   screen shows "Background delivery: not available". If Xcode refuses the option, untick it and carry on.
 3. Plug in the phone (Developer Mode on), pick it as the destination, **Run**.
 
 Command line, simulator (no signing, so HealthKit itself is unavailable, but it proves the build):

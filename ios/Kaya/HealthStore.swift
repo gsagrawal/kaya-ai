@@ -101,14 +101,16 @@ private final class QueryGate<T: Sendable>: @unchecked Sendable {
     /// False when the query must not be started because cancellation already happened.
     func attach(_ q: HKQuery) -> Bool {
         lock.lock(); defer { lock.unlock() }
+        guard !cancelled else { return false }  // never stored, so it cannot be retained
         query = q
-        return !cancelled
+        return true
     }
 
     func finish(_ result: Result<T, Error>) {
         lock.lock()
         guard !finished, let c = continuation else { lock.unlock(); return }
         finished = true; continuation = nil
+        query = nil  // break gate -> query -> handler -> gate
         lock.unlock()
         c.resume(with: result)
     }
@@ -117,6 +119,7 @@ private final class QueryGate<T: Sendable>: @unchecked Sendable {
         lock.lock()
         cancelled = true
         let q = query
+        query = nil
         var c: CheckedContinuation<T, Error>?
         if !finished, let held = continuation { finished = true; continuation = nil; c = held }
         lock.unlock()

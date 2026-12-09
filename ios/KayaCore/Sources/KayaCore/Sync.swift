@@ -90,7 +90,17 @@ public actor SyncEngine {
                 if Task.isCancelled || error is CancellationError { return .failed(code: "cancelled") }
                 return record(source, .failed(code: "read"), error: "read")
             }
-            if page.items.isEmpty { break }
+            if page.items.isEmpty {
+                // Nothing to send, but the source may have skipped past items it filters out (older than the
+                // history limit). Keep that progress so the next read does not start over, and carry on if
+                // there is more. Nothing is recorded as sent or synced.
+                if let next = page.anchor, next != anchor {
+                    do { try store.update { $0.anchors[source.key] = next } } catch { return record(source, .failed(code: "checkpoint"), error: "checkpoint") }
+                    anchor = next
+                    if page.hasMore { continue }
+                }
+                break
+            }
 
             let outcome = await send(page, from: source)
             switch outcome.kind {
@@ -216,7 +226,12 @@ public actor SyncEngine {
     /// One request per window, oldest first. The list is stored as owed before the first request and each window
     /// is removed only when applied, so a failure, a cancellation or a kill never loses the remaining ones.
     public func backfill(windows: [Window], source: @Sendable (Window) -> StreamSource) async -> BackfillOutcome {
-        try? store.update { $0.pendingBackfill = windows }
+        do {
+            try store.update { $0.pendingBackfill = windows }
+        } catch {
+            // Without a stored list a failure could not be retried later: do not send, report everything as owed.
+            return BackfillOutcome(total: windows.count, remaining: windows.count, unauthorized: false)
+        }
         var paused = false  // the server asked us to wait: send no further windows now
         var unauthorized = false
         for window in windows {

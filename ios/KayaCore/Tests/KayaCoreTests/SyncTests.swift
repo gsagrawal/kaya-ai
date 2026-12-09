@@ -361,6 +361,35 @@ final class SyncEngineTests: XCTestCase {
         XCTAssertEqual(transport.bodies.count, 1)
     }
 
+    func testABackfillThatCannotStoreItsOwedListSendsNothingAndReportsIncomplete() async {
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("missing-\(UUID().uuidString)/state.json")
+        let broken = SyncEngine(
+            store: StateStore(url: missing), transport: transport, appVersion: "0.1.0", zone: tz("Asia/Kolkata"))
+        let outcome = await broken.backfill(windows: windows(2), source: hourlySource)
+        XCTAssertEqual(outcome, SyncEngine.BackfillOutcome(total: 2, remaining: 2, unauthorized: false))
+        XCTAssertTrue(transport.bodies.isEmpty)
+    }
+
+    func testAPageWithNothingToSendStillAdvancesTheAnchorAndKeepsReading() async {
+        let s = FakeSource()
+        s.pages[nil] = SourcePage(items: [], anchor: Data([1]), hasMore: true)  // only too-old samples
+        s.pages[Data([1])] = SourcePage(items: someItems(2), anchor: Data([2]))
+        let result = await engine.run(s)
+        XCTAssertEqual(result, .synced(sent: 2, rejected: 0))
+        XCTAssertEqual(store.anchor("workouts"), Data([2]))
+        XCTAssertEqual(transport.bodies.count, 1)
+    }
+
+    func testAnEmptyFinalPageStoresItsAnchorWithoutReportingASync() async {
+        let s = FakeSource()
+        s.pages[nil] = SourcePage(items: [], anchor: Data([5]))
+        let result = await engine.run(s)
+        XCTAssertEqual(result, .nothingNew)
+        XCTAssertEqual(store.anchor("workouts"), Data([5]))
+        XCTAssertNil(store.read { $0.lastSuccess["workouts"] })
+        XCTAssertTrue(transport.bodies.isEmpty)
+    }
+
     func testACancelledBackfillKeepsEveryWindowOwed() async {
         let engine = self.engine!
         let w = windows(3)
