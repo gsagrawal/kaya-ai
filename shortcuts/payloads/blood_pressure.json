@@ -1,0 +1,16 @@
+{
+  "schema": "kaya.v1",
+  "client_batch_id": "00000000-0000-4000-8000-000000000502",
+  "installation_id": "00000000-0000-4000-8000-0000000000bb",
+  "app_version": "shortcut-1",
+  "sent_at": "2026-12-14T08:00:00+05:30",
+  "stream": "blood_pressure",
+  "items": [
+    {
+      "uuid": "e205e94a-bc44-fcad-6ab5-0881f183c959",
+      "start": "2026-12-13T07:30:00+05:30",
+      "systolic": 118,
+      "diastolic": 76
+    }
+  ]
+}

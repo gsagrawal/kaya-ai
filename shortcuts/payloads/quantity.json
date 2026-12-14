@@ -1,0 +1,22 @@
+{
+  "schema": "kaya.v1",
+  "client_batch_id": "00000000-0000-4000-8000-000000000501",
+  "installation_id": "00000000-0000-4000-8000-0000000000bb",
+  "app_version": "shortcut-1",
+  "sent_at": "2026-12-14T08:00:00+05:30",
+  "stream": "quantity",
+  "items": [
+    {
+      "uuid": "6c65edef-a162-214e-48f5-1dbd87c327ac",
+      "metric": "weight",
+      "start": "2026-12-13T07:30:00+05:30",
+      "value": 72.4
+    },
+    {
+      "uuid": "330be314-e8f9-3cdc-de6c-92f8cf647435",
+      "metric": "body_fat",
+      "start": "2026-12-13T07:30:00+05:30",
+      "value": 21.8
+    }
+  ]
+}
