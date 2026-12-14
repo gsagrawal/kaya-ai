@@ -156,3 +156,47 @@ Format: context, decision, alternatives, consequences. Status is one of **Accept
 **Alternatives.** Granting `mcp_reader` schema `USAGE` and relying on views by convention (rejected: the "only through views" guarantee would be gone); non-invoker views (rejected: 04 requires `security_invoker`); a hard-coded audit grant (impossible without `USAGE`).
 
 **Consequences.** The MCP agent calls `api.log_call` rather than inserting into `mcp_audit` (the ingest role has no access to `api`), and the ingest agent omits `local_date` on insert. Tests in `supabase/tests/` pin every point above.
+
+## ADR-014 — Ingest implementation choices that refine doc 05
+
+**Status:** Accepted (implemented in `src/kaya/ingest/`).
+
+**Context.** Building the service from [05](05-ingestion-design.md) exposed a few gaps and one hazard in window-replace.
+
+**Decision.**
+
+1. **Reject code `bad_enum`** for a value outside a fixed set (metric, stage), which the section 4 table had no code for. Hourly items that are off the hour boundary are `bad_date`; outside their window, `date_out_of_range`.
+2. **Window-replace is skipped when any item of the batch is rejected.** A rejected item may be an hour that exists, so the window is not known to be complete and nothing is soft-deleted. The next clean sync (the app re-sends the trailing window every time) repairs it.
+3. **A window is at most 31 days** and must have `from < to`, otherwise 400. A buggy client that sends a huge window with few items would otherwise soft-delete most of the history. Window-replace covers all four hourly metrics, so the app sends the whole window for all of them in one request. An empty hourly payload never removes anything either (a locked phone reads nothing, and that must not erase a week).
+4. **Rate limit is stateless:** the 120 per hour is counted from committed `ingest_batch` rows, because serverless instances share nothing but the database. Replays and rejected requests are not counted. The limit is global, which is per token for a single-user system.
+5. **Envelope is parsed before the rate limit and replay check**, not after, so a malformed request costs no database round trip. It still gets 429 or 400 by the same rules otherwise.
+6. **Counts in the response**: `deleted` includes hours removed by window-replace. `app_version` must be a short token (`[0-9A-Za-z.+-]`, up to 32 characters), because it is the one stored string that is not an enum.
+7. **Tests** run against a disposable Postgres only: `supabase/tests/standalone.sh uv run pytest` (the script now accepts a command), or `KAYA_DB_IS_DISPOSABLE=1` against a local stack.
+8. **One batch is admitted at a time.** Every ingest transaction takes a transaction-scoped advisory lock first. Under READ COMMITTED, concurrent batches could otherwise both pass the rate-limit count (so 120 would not be a hard limit) or both replace the same hourly window without seeing each other's rows, leaving the union of two payloads. A single user sends a few batches an hour, so serialising costs nothing; a waiting batch is bounded by the statement timeout and the app retries.
+9. **Decoded text is checked, not raw bytes.** Strings and object keys containing NUL or a lone surrogate are a 400, since jsonb cannot store them and a 500 would make the app retry forever. Valid surrogate pairs (emoji) pass.
+
+**Alternatives.** An in-memory rate limiter (useless across serverless instances); window-replace limited to the metrics present in the payload (cannot propagate the deletion of every hour of a metric).
+
+**Consequences.** The iOS app (P3) must send complete windows and treat 429 as retryable. The HealthKit activity-type numbers in `validate.WORKOUT_TYPES` are confirmed in P3.
+
+## ADR-015 — MCP implementation choices that refine doc 06
+
+**Status:** Accepted (implemented in `src/kaya/mcp/`).
+
+**Context.** Building the server from [06](06-mcp-design.md) left several details open.
+
+**Decision.**
+
+1. **SDK:** the official `mcp` package, pinned below 2.0 (`mcp.server.fastmcp.FastMCP`). Version 2 renames the class and changes the API; the pin keeps this code and the doc's wording in step until a deliberate upgrade.
+2. **One choke point.** `KayaServer.call_tool` applies the rate limit, a read transaction with a 5 s statement timeout, typed errors and the audit row for every tool, so a new tool cannot forget them. Tools only validate arguments and call a query.
+3. **Typed errors for every failure,** including schema violations that the SDK would otherwise report with its own text (which can echo the input). The set gains `rate_limited`. Unknown tool names are `invalid_argument` and are not audited, because the name is caller-supplied text.
+4. **Rate limit (60 per minute)** is counted from `mcp_audit` through the new `api.calls_in_last_minute()` (migration `…000008`), since instances share nothing but the database. Rate-limited calls are not audited, so a flood cannot grow the table.
+5. **Audit fails closed:** if the audit row cannot be written, the call returns `internal` and no data.
+6. **Responses are compact JSON text only** (no structured-content duplicate), trimmed to 8,000 bytes by dropping trailing rows; `_meta.truncated` is set, the note `truncated_narrow_the_range` is added, and `_meta.range` then states the dates the returned rows cover. Row caps (50 workouts, 200 body or BP rows) set `truncated` too. A 92-day daily summary does not fit in 8 KB; it is returned truncated, as the doc's "about 8 KB by default" implies.
+7. **`get_metric_trend`:** buckets are Monday-start weeks and calendar months over daily values; `compare_to_previous` returns summary statistics (min, avg, max, count) and the percent change of the average for the equal-length preceding period, not a second bucket series. `get_sync_status` is `fresh` if any stream was ingested within 24 hours.
+8. **Best effort, not exact:** the 60-per-minute count is read before the call and the audit row written after it, so a burst of simultaneous calls can overshoot. That is acceptable for a single-user connector. Each call is also bounded to 10 s overall, covering connecting, the rate check, the queries and the audit write; on expiry nothing is returned. The rate check and the audit write have their own statement timeout, and all reads of one call share one `REPEATABLE READ` snapshot, so a trend's buckets and its comparison cannot straddle an ingest commit. `USER_TZ` should match the phone's zone, because the views decide "today" from the phone's offset. Trimming for size, and the 200-row caps, drop the oldest rows of date-ascending lists, so the newest survive. When blood-pressure rows are trimmed, `_meta.range` covers the returned rows while `summary_range` states the requested period that `count` and the averages cover.
+9. **Transport hardening:** requests over 16 KB are refused, and DNS-rebinding protection is off because the host is public and every request is token-authenticated.
+
+**Alternatives.** Per-tool decorators for audit and limits (easy to forget on a new tool); an in-memory rate limiter (useless across serverless instances); letting the SDK report validation errors (they can quote the input).
+
+**Consequences.** The deployment spike (P5) must confirm that the Vercel Python runtime runs the ASGI lifespan that FastMCP's session manager needs.

@@ -13,11 +13,11 @@ Status: proposed · Python (FastMCP) on Vercel Hobby per [ADR-005](10-decision-l
 | Unauthenticated behaviour | 401 for every request, including `tools/list`; no tool names are revealed |
 | Database access | role `mcp_reader`, `SELECT` on `api` views only |
 | Rate limit | 60 tool calls per minute |
-| Execution limits | 10 s per call; every query has a statement timeout of 5 s |
+| Execution limits | 10 s per call (connect, rate check, queries and audit together); one snapshot per call; every query has a statement timeout of 5 s |
 
 ## 2. Tool catalogue
 
-All tools are read-only and idempotent. Every tool is annotated `readOnlyHint: true` and `openWorldHint: false`. Dates are **local calendar dates** (`YYYY-MM-DD`) in the configured user time zone unless stated. Maximum range per call is 92 days; larger ranges are rejected with an instruction to page or use `granularity`.
+All tools are read-only and idempotent. Every tool is annotated `readOnlyHint: true` and `openWorldHint: false`. Dates are **local calendar dates** (`YYYY-MM-DD`). Every record is matched by the local date stored with it, which is the date at the UTC offset the phone recorded; the configured `USER_TZ` formats timestamps and sets today's date (the default `end_date`). Maximum range per call is 92 days; larger ranges are rejected with an instruction to page or use `granularity`.
 
 | # | Tool | Purpose | Arguments | Returns |
 |---|---|---|---|---|
@@ -27,7 +27,7 @@ All tools are read-only and idempotent. Every tool is annotated `readOnlyHint: t
 | 4 | `get_workout` | One workout in full | `workout_id` | the same fields for a single workout |
 | 5 | `get_sleep` | Nightly sleep | `start_date`, `end_date` | per night: sleep_start, sleep_end, total/core/deep/rem/awake/in_bed hours |
 | 6 | `get_body_measurements` | Weight, body fat, waist, VO2 max | `start_date`, `end_date`, optional `kinds[]` (enum) | time-ordered measurements with units |
-| 7 | `get_blood_pressure` | Readings and averages | `start_date`, `end_date` | readings (systolic, diastolic, time), range average, count; reference-category label per reading |
+| 7 | `get_blood_pressure` | Readings and averages | `start_date`, `end_date` | readings (systolic, diastolic, time), range average, count; reference-category label per reading. `count` and the averages always cover the whole requested period, named by `summary_range` (`[start, end]`). When the readings are trimmed (200-row cap or the size cap, oldest dropped first), `_meta.range` shrinks to the dates of the readings returned while `summary_range` stays the requested period |
 | 8 | `get_metric_trend` | Aggregated series and comparison | `metric` (enum), `start_date`, `end_date`, `granularity` (`day`, `week`, `month`), optional `compare_to_previous` (bool) | per bucket: min, avg, max, count; if requested, the same for the preceding equal-length period and the percent change |
 
 `metric` enum for tool 8: `steps`, `active_kcal`, `basal_kcal`, `total_kcal`, `heart_rate_avg`, `resting_hr`, `sleep_total_h`, `weight_kg`, `body_fat_pct`, `waist_cm`, `vo2_max`, `workout_minutes`.
@@ -41,7 +41,7 @@ Eight tools is deliberate: few enough that the model chooses correctly, each ans
 3. **Row and size caps:** at most 92 daily rows, 50 workouts, 200 body or BP rows; responses stay under about 8 KB by default. If a cap is hit, `truncated: true` and a fixed message tells the model how to narrow the query.
 4. **Nulls, not zeros,** for missing data; `coverage_hours` tells the model how complete a day is.
 5. **Empty results** return `rows: 0` and the data window (`data_through`), so Claude can say "nothing recorded" versus "not synced yet".
-6. **Errors** are typed and short (`invalid_argument`, `range_too_large`, `not_found`, `internal`), never include SQL or stack traces.
+6. **Errors** are typed and short (`invalid_argument`, `range_too_large`, `not_found`, `rate_limited`, `internal`), never include SQL or stack traces.
 7. **Descriptions** in tool schemas explain the date semantics and units in plain language, so the model does not have to guess.
 
 Illustrative response shape (synthetic values, not real data):
